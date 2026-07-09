@@ -29,6 +29,7 @@ import { EventService } from '@/events/event.service';
 import { executeErrorWorkflow } from '@/execution-lifecycle/execute-error-workflow';
 import { ExecutionService } from '@/executions/execution.service';
 import { OwnershipService } from '@/services/ownership.service';
+import { getWorkflowProjectDetailsSafe } from '@/workflows/utils';
 import { WorkflowExecutionService } from '@/workflows/workflow-execution.service';
 import { WorkflowPublishedDataService } from '@/workflows/workflow-published-data.service';
 import { WorkflowStaticDataService } from '@/workflows/workflow-static-data.service';
@@ -128,13 +129,16 @@ export class TriggerExecutionContextFactory {
 					// `executionId` is undefined when the catch above swallowed a
 					// duplicate scheduled execution; nothing ran, so nothing to emit.
 					if (executionId === undefined) return;
-					const project = await this.ownershipService.getWorkflowProjectCached(workflowData.id);
+					const { projectId, projectName } = await getWorkflowProjectDetailsSafe(
+						this.ownershipService,
+						workflowData.id,
+					);
 					this.eventService.emit('workflow-executed', {
 						workflowId: workflowData.id,
 						workflowName: workflowData.name,
 						executionId,
-						projectId: project.id,
-						projectName: project.name,
+						projectId,
+						projectName,
 						source: 'trigger',
 					});
 				});
