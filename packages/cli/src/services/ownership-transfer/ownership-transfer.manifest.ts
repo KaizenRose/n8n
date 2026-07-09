@@ -14,7 +14,7 @@ import manifest from './ownership-transfer.manifest.json';
  * against the actual TypeORM metadata by
  * `__tests__/ownership-transfer.manifest.test.ts`, so that adding a new
  * project-owned resource forces an explicit decision instead of silently
- * dropping user data (see IAM-898, where data tables were lost this way).
+ * dropping user data, as previously happened with data tables.
  */
 
 export interface TransferredProjectResource {

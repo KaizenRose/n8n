@@ -65,7 +65,7 @@ export const ProjectOwnedEntityTransferRule = ESLintUtils.RuleCreator.withoutDoc
 		type: 'problem',
 		docs: {
 			description:
-				'Require every project-owned entity to record an explicit decision about how it is handled when a project’s resources are transferred to another owner (user deletion with transfer, LDAP reset). Prevents silently dropping user data when a new resource type is added (IAM-898).',
+				'Require every project-owned entity to record an explicit decision about how it is handled when a project’s resources are transferred to another owner (user deletion with transfer, LDAP reset). Prevents silently dropping user data when a new resource type is added.',
 		},
 		messages: {
 			missingTransferDecision:

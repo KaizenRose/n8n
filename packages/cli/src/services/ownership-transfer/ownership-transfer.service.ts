@@ -1,17 +1,20 @@
-import { ModuleRegistry } from '@n8n/backend-common';
 import { UserRepository } from '@n8n/db';
-import { Container, Service } from '@n8n/di';
+import { Service } from '@n8n/di';
 
 import { CredentialsService } from '@/credentials/credentials.service';
 import { FolderService } from '@/services/folder.service';
 import { OwnershipService } from '@/services/ownership.service';
 import { WorkflowService } from '@/workflows/workflow.service';
 
+import { OwnershipTransferHooksRegistry } from './ownership-transfer-hooks.registry';
+
 /**
  * The single place where a project's resources change owner (user deletion
  * with transfer, LDAP reset). Every project-owned resource type must be
- * handled here and listed in `ownership-transfer.manifest.ts` — enforced by
- * the manifest guard test and the `project-owned-entity-transfer` lint rule.
+ * handled here — either directly or through a registered
+ * {@link ProjectOwnershipTransferHook} — and listed in
+ * `ownership-transfer.manifest.ts`, enforced by the manifest guard test and
+ * the `project-owned-entity-transfer` lint rule.
  */
 @Service()
 export class OwnershipTransferService {
@@ -21,19 +24,14 @@ export class OwnershipTransferService {
 		private readonly credentialsService: CredentialsService,
 		private readonly folderService: FolderService,
 		private readonly ownershipService: OwnershipService,
-		private readonly moduleRegistry: ModuleRegistry,
+		private readonly transferHooks: OwnershipTransferHooksRegistry,
 	) {}
-
-	private async getDataTableService() {
-		const { DataTableService } = await import('@/modules/data-table/data-table.service');
-		return Container.get(DataTableService);
-	}
 
 	/**
 	 * Transfer all resources owned by the given projects to the destination
-	 * project. Workflows, credentials and folders move in a single transaction;
-	 * module-owned resources (data tables) and post-commit side effects (cache
-	 * invalidation) follow after the transaction commits.
+	 * project. Workflows, credentials, folders and hook-registered module
+	 * resources move in a single transaction; post-commit side effects
+	 * (cache invalidation) follow after the transaction commits.
 	 */
 	async transferAllResources(fromProjectIds: string[], toProjectId: string): Promise<void> {
 		const transferredWorkflowIds: string[] = [];
@@ -45,18 +43,28 @@ export class OwnershipTransferService {
 				);
 				await this.credentialsService.transferAll(fromProjectId, toProjectId, trx);
 				await this.folderService.transferAllFoldersToProject(fromProjectId, toProjectId, trx);
+
+				for (const hook of this.transferHooks.getAll()) {
+					await hook.transferAll(fromProjectId, toProjectId, trx);
+				}
 			}
 		});
 
 		// The transfer re-homed these workflows, so their cached owner project is
-		// stale; invalidate immediately after commit (before any later step can
-		// fail) so ownership lookups re-read the DB.
+		// stale; invalidate after commit so ownership lookups re-read the DB.
 		await this.ownershipService.invalidateWorkflowProjectCacheByIds(transferredWorkflowIds);
+	}
 
-		if (this.moduleRegistry.isActive('data-table')) {
-			const dataTableService = await this.getDataTableService();
-			for (const fromProjectId of fromProjectIds) {
-				await dataTableService.transferDataTablesByProjectId(fromProjectId, toProjectId);
+	/**
+	 * Remove all hook-registered module resources owned by the given projects.
+	 * Called before a project is deleted without a transferee, so module-owned
+	 * data (e.g. data tables with their physical user tables) is cleaned up
+	 * instead of being orphaned by the FK cascade.
+	 */
+	async deleteModuleOwnedResources(projectIds: string[]): Promise<void> {
+		for (const projectId of projectIds) {
+			for (const hook of this.transferHooks.getAll()) {
+				await hook.deleteAll(projectId);
 			}
 		}
 	}

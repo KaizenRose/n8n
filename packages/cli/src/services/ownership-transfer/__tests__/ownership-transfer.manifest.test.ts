@@ -28,7 +28,7 @@ function findEntityFiles(dir: string): string[] {
 }
 
 /**
- * Guard for IAM-898: every entity that belongs to a Project must be explicitly
+ * Guard: every entity that belongs to a Project must be explicitly
  * accounted for in the ownership-transfer manifest, so that adding a new
  * project-owned resource cannot silently drop user data on user deletion.
  *

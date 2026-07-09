@@ -123,6 +123,11 @@ export class Reset extends BaseCommand<z.infer<typeof flagsSchema>> {
 			await Container.get(CredentialsService).delete(owner, credential.id);
 		}
 
+		// Clean up module-owned resources (e.g. data tables with their physical
+		// user tables) before the projects are removed, so they are not orphaned
+		// by the FK cascade. After a transfer this is a no-op.
+		await Container.get(OwnershipTransferService).deleteModuleOwnedResources(personalProjectIds);
+
 		await Container.get(AuthProviderSyncHistoryRepository).delete({ providerType: 'ldap' });
 		await Container.get(AuthIdentityRepository).delete({ providerType: 'ldap' });
 		await Container.get(UserRepository).deleteMany(ldapIdentities.map((i) => i.userId));

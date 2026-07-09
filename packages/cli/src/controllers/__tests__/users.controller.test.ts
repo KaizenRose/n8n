@@ -37,7 +37,6 @@ describe('UsersController', () => {
 		urlService,
 		provisioningService,
 		mock(),
-		mock(),
 	);
 
 	beforeEach(() => {

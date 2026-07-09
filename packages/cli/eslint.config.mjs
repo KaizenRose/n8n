@@ -3,7 +3,7 @@ import { nodeConfig } from '@n8n/eslint-config/node';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-// Single source of truth for project-owned entity transfer decisions (IAM-898)
+// Single source of truth for project-owned entity transfer decisions
 const ownershipTransferManifest = require('./src/services/ownership-transfer/ownership-transfer.manifest.json');
 const acknowledgedProjectOwnedEntities = [
 	...ownershipTransferManifest.transferred,
