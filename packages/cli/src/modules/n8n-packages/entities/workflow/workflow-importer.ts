@@ -1,3 +1,4 @@
+import { ExternalIdConfig } from '@n8n/config';
 import { WorkflowEntity } from '@n8n/db';
 import { Service } from '@n8n/di';
 
@@ -14,6 +15,7 @@ import type {
 	PersistedWorkflowPlanItem,
 	PreparedWorkflow,
 	WorkflowConflict,
+	WorkflowExternalIdConflict,
 	WorkflowFolderConflict,
 	WorkflowImportContext,
 	WorkflowImportOutcome,
@@ -46,6 +48,7 @@ export class WorkflowImporter {
 		private readonly workflowCreationService: WorkflowCreationService,
 		private readonly workflowService: WorkflowService,
 		private readonly workflowPublisher: WorkflowPublisher,
+		private readonly externalIdConfig: ExternalIdConfig,
 	) {}
 
 	async plan(
@@ -62,6 +65,7 @@ export class WorkflowImporter {
 		const items: WorkflowPlanItem[] = [];
 		const conflicts: WorkflowConflict[] = [];
 		const folderConflicts: WorkflowFolderConflict[] = [];
+		const externalIdConflicts: WorkflowExternalIdConflict[] = [];
 		// `source`-policy ids that would be freshly created — candidates for a
 		// global id collision check below. Blocked creates are excluded: they
 		// already report a workflow-conflict for the same workflow.
@@ -101,11 +105,27 @@ export class WorkflowImporter {
 					});
 				}
 			}
+
+			// MATCH_WORKFLOW_ID derives externalId strictly from the local workflow
+			// id — an externally-supplied value from the package can never be
+			// honored, so importing one is a hard block rather than a silent drop.
+			// Skipped items never persist anything, so they're exempt.
+			if (
+				item.action !== 'skip' &&
+				this.externalIdConfig.workflowExternalId === 'MATCH_WORKFLOW_ID' &&
+				workflow.entity.externalId
+			) {
+				externalIdConflicts.push({
+					sourceWorkflowId: workflow.sourceWorkflowId,
+					externalId: workflow.entity.externalId,
+					name: workflow.entity.name,
+				});
+			}
 		}
 
 		const idConflicts = await this.collectIdConflicts(sourceCreateIds);
 
-		return { items, conflicts, idConflicts, folderConflicts };
+		return { items, conflicts, idConflicts, folderConflicts, externalIdConflicts };
 	}
 
 	/**
@@ -193,8 +213,13 @@ export class WorkflowImporter {
 		item: PersistedWorkflowPlanItem,
 		bindings: PackageImportBindings,
 	): Promise<WorkflowEntity> {
+		const workflowExternalIdMode = this.externalIdConfig.workflowExternalId;
+
 		if (item.action === 'create') {
-			const entity = prepareEntityForPersist(item.entity, bindings, item.decidedId);
+			const entity = prepareEntityForPersist(item.entity, bindings, {
+				decidedId: item.decidedId,
+				workflowExternalIdMode,
+			});
 			return await this.workflowCreationService.createWorkflow(context.user, entity, {
 				projectId: context.projectId,
 				parentFolderId: context.folderId ?? undefined,
@@ -204,7 +229,7 @@ export class WorkflowImporter {
 			});
 		}
 
-		const entity = prepareEntityForPersist(item.entity, bindings);
+		const entity = prepareEntityForPersist(item.entity, bindings, { workflowExternalIdMode });
 		return await this.workflowService.update(context.user, entity, item.existing.id, {
 			publicApi: true,
 			source: 'import',
@@ -216,9 +241,16 @@ export class WorkflowImporter {
 function prepareEntityForPersist(
 	source: WorkflowEntity,
 	bindings: PackageImportBindings,
-	decidedId?: string,
+	options: {
+		decidedId?: string;
+		workflowExternalIdMode: ExternalIdConfig['workflowExternalId'];
+	},
 ): WorkflowEntity {
-	const entity = Object.assign(new WorkflowEntity(), source, {
+	const { decidedId, workflowExternalIdMode } = options;
+	const { externalId, ...contentWithoutExternalId } = source;
+	const content = workflowExternalIdMode === 'MUTABLE' ? source : contentWithoutExternalId;
+
+	const entity = Object.assign(new WorkflowEntity(), content, {
 		nodes: structuredClone(source.nodes),
 		...(decidedId !== undefined ? { id: decidedId } : {}),
 	});
