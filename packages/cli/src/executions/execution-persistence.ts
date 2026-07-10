@@ -95,6 +95,7 @@ export class ExecutionPersistence {
 
 		try {
 			return await this.executionRepository.manager.transaction(async (tx) => {
+				await this.reclaimTombstone(tx, executionEntity.deduplicationKey);
 				const { identifiers } = await tx.insert(ExecutionEntity, executionEntity);
 				const executionId = String(identifiers[0].id);
 				const ref = { workflowId: id, executionId };
@@ -121,6 +122,26 @@ export class ExecutionPersistence {
 				throw new DuplicateExecutionError(executionEntity.deduplicationKey, error);
 			}
 			throw error;
+		}
+	}
+
+	/**
+	 * Clear an orphaned tombstone before claiming its dedup key.
+	 *
+	 * A prior attempt can insert the execution under this key and then die before
+	 * dispatching it, so the row never advances past `new`. That tombstone asserts
+	 * an effect that never happened: without clearing it, the redelivered occurrence
+	 * collides on insert and the caller mistakes it for an already-run handoff,
+	 * dropping the occurrence. Deleting it (cascading its data) lets the redelivery
+	 * take over the key. Any other status reflects a real dispatch, so it is left in
+	 * place and the insert still surfaces the duplicate.
+	 */
+	private async reclaimTombstone(
+		tx: EntityManager,
+		deduplicationKey: string | null | undefined,
+	): Promise<void> {
+		if (deduplicationKey) {
+			await tx.delete(ExecutionEntity, { deduplicationKey, status: 'new' });
 		}
 	}
 
