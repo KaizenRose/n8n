@@ -30,6 +30,16 @@ import { ProtectedResourceRegistry } from '@/services/protected-resource.registr
 /** Maximum number of redirect URIs per client */
 const MAX_REDIRECT_URIS = 10;
 
+/** A client the user has consented to, enriched with the grant details of the consent. */
+export type ConnectedOAuthClient = Omit<
+	OAuthClient,
+	'clientSecret' | 'clientSecretExpiresAt' | 'setUpdateDate'
+> & {
+	grantedAt: number;
+	scopes: string[];
+	lastActiveAt: number | null;
+};
+
 /** Maximum length for a single redirect URI */
 const MAX_REDIRECT_URI_LENGTH = 2048;
 
@@ -420,24 +430,31 @@ export class OAuthServerService implements OAuthServerProvider {
 	}
 
 	/**
-	 * Get all OAuth clients for a specific user (excluding sensitive data)
+	 * Get all OAuth clients the user has consented to (excluding sensitive
+	 * data), together with the grant details of the consent itself.
 	 */
-	async getAllClients(
-		userId: string,
-	): Promise<Array<Omit<OAuthClient, 'clientSecret' | 'clientSecretExpiresAt' | 'setUpdateDate'>>> {
+	async getAllClients(userId: string): Promise<ConnectedOAuthClient[]> {
 		// Get all consents for the user with client information
 		const userConsents = await this.userConsentRepository.findByUserWithClient(userId);
 
 		// Extract and sanitize the client information
 		return userConsents.map((consent) => {
 			const { clientSecret, clientSecretExpiresAt, ...sanitizedClient } = consent.client;
-			return sanitizedClient;
+			return {
+				...sanitizedClient,
+				// bigint columns come back as strings on Postgres
+				grantedAt: Number(consent.grantedAt),
+				scopes: consent.scope,
+				lastActiveAt: consent.lastActiveAt === null ? null : Number(consent.lastActiveAt),
+			};
 		});
 	}
 
 	/**
-	 * Delete an OAuth client and all related data.
-	 * Verifies that the requesting user has a consent relationship with the client.
+	 * Revoke the requesting user's grant for a client: their consent, tokens,
+	 * and authorization codes. Other users' grants for the same client are
+	 * untouched. The client registration itself is garbage-collected once the
+	 * last consent is gone, freeing a slot under the instance client cap.
 	 */
 	async deleteClient(clientId: string, userId: string): Promise<void> {
 		// First check if the client exists
@@ -455,14 +472,20 @@ export class OAuthServerService implements OAuthServerProvider {
 			throw new Error(`OAuth client with ID ${clientId} not found`);
 		}
 
-		this.logger.info('Deleting OAuth client and related data', { clientId });
+		this.logger.info('Revoking OAuth client access for user', { clientId, userId });
 
-		await this.oauthClientRepository.delete({ id: clientId });
+		await this.tokenService.revokeAllTokensForGrant(clientId, userId);
+		await this.authorizationCodeService.deleteForGrant(clientId, userId);
+		await this.userConsentRepository.delete({ clientId, userId });
 
-		this.logger.info('OAuth client deleted successfully', {
-			clientId,
-			clientName: client.name,
-		});
+		const remainingConsents = await this.userConsentRepository.countBy({ clientId });
+		if (remainingConsents === 0) {
+			await this.oauthClientRepository.delete({ id: clientId });
+			this.logger.info('OAuth client deleted after last consent was revoked', {
+				clientId,
+				clientName: client.name,
+			});
+		}
 	}
 }
 
