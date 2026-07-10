@@ -339,6 +339,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler & SchedulerPasse
 							{ taskId, error: described(error) },
 						);
 					},
+					onCompletedAfterDispatch: ({ taskId }) => {
+						emit(
+							'warn',
+							'Scheduler completed a task whose lease lapsed after dispatch; its effect had already happened',
+							{ taskId },
+						);
+					},
 				},
 				salvageDispatch,
 				signal,

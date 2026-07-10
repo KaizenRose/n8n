@@ -45,6 +45,11 @@ export interface ReaperTaskStore {
 	findExpiredLeases(limit: number): Promise<ExpiredLeaseRow[]>;
 	reclaimExpired(ref: ExpiredLeaseRef, backoffMs: number, errorMessage: string): Promise<number>;
 	deadLetterExpired(ref: ExpiredLeaseRef, errorMessage: string): Promise<number>;
+	/**
+	 * Terminally complete a post-dispatch expired lease as `succeeded`: its effect
+	 * already happened, so it must not be recorded failed nor dispatched again.
+	 */
+	completeExpired(ref: ExpiredLeaseRef): Promise<number>;
 }
 
 /** Knobs of one reaper sweep. */
@@ -65,6 +70,11 @@ export interface ReaperHooks {
 	onDeadLetter?: (task: { taskId: string; attempts: number; maxAttempts: number }) => void;
 	/** Notified when the last-chance salvage dispatch of a pre-dispatch occurrence threw. */
 	onSalvageError?: (taskId: string, error: unknown) => void;
+	/**
+	 * Notified when a post-dispatch task's lease lapsed on its last attempt and it was
+	 * completed as succeeded (its effect had already happened) instead of failed.
+	 */
+	onCompletedAfterDispatch?: (task: { taskId: string }) => void;
 }
 
 /**
@@ -114,46 +124,56 @@ export async function reap(
 			// The expired lease means the in-flight attempt is lost, so count it now,
 			// same as a handler failure would.
 			const nextAttempts = task.attempts + 1;
+			const ref = { id: task.id, claimedEpoch: task.leaseEpoch };
 			if (nextAttempts >= task.maxAttempts) {
-				const affected = await store.deadLetterExpired(
-					{ id: task.id, claimedEpoch: task.leaseEpoch },
-					LEASE_EXPIRED_MESSAGE,
-				);
-				deadLettered += affected;
-				// Only an update that actually won the row is a dead-letter; a lost
-				// race means another actor decided the row and there is nothing to report.
-				if (affected > 0) {
-					// This is the last attempt and it is being given up on. If the owner
-					// died before dispatch (`startedAt` null), the occurrence's effect never
-					// happened, so salvage it with one final dispatch rather than lose it.
-					// Gated on winning the row above, so concurrent reapers never double-fire.
-					if (task.startedAt === null && dispatch !== undefined) {
+				// Last attempt: the row is terminally resolved either way, so it counts as
+				// dead-lettered. The effect boundary decides how. If the owner died after
+				// dispatch (`startedAt` set), the effect already happened: complete it as
+				// succeeded rather than record a failure for work that was done, and never
+				// dispatch it again. If it died before dispatch, the effect never happened:
+				// salvage it with one final dispatch, then dead-letter it as failed.
+				if (task.startedAt !== null) {
+					const affected = await store.completeExpired(ref);
+					deadLettered += affected;
+					if (affected > 0) {
 						try {
-							await dispatch(task);
-						} catch (error) {
-							try {
-								hooks.onSalvageError?.(task.id, error);
-							} catch {
-								// A host-supplied reporter must not break the sweep it observes.
-							}
+							hooks.onCompletedAfterDispatch?.({ taskId: task.id });
+						} catch {
+							// A host-supplied reporter must not break the sweep it observes.
 						}
 					}
-					try {
-						hooks.onDeadLetter?.({
-							taskId: task.id,
-							attempts: nextAttempts,
-							maxAttempts: task.maxAttempts,
-						});
-					} catch {
-						// A host-supplied reporter must not break the sweep it observes.
+				} else {
+					const affected = await store.deadLetterExpired(ref, LEASE_EXPIRED_MESSAGE);
+					deadLettered += affected;
+					// Only an update that actually won the row is a dead-letter; a lost
+					// race means another actor decided the row and there is nothing to report.
+					if (affected > 0) {
+						// Salvage the lost occurrence with one final dispatch. Gated on
+						// winning the row above, so concurrent reapers never double-fire.
+						if (dispatch !== undefined) {
+							try {
+								await dispatch(task);
+							} catch (error) {
+								try {
+									hooks.onSalvageError?.(task.id, error);
+								} catch {
+									// A host-supplied reporter must not break the sweep it observes.
+								}
+							}
+						}
+						try {
+							hooks.onDeadLetter?.({
+								taskId: task.id,
+								attempts: nextAttempts,
+								maxAttempts: task.maxAttempts,
+							});
+						} catch {
+							// A host-supplied reporter must not break the sweep it observes.
+						}
 					}
 				}
 			} else {
-				reclaimed += await store.reclaimExpired(
-					{ id: task.id, claimedEpoch: task.leaseEpoch },
-					backoff(nextAttempts),
-					LEASE_EXPIRED_MESSAGE,
-				);
+				reclaimed += await store.reclaimExpired(ref, backoff(nextAttempts), LEASE_EXPIRED_MESSAGE);
 			}
 		} catch (error) {
 			try {

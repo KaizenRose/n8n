@@ -670,5 +670,47 @@ describe('ScheduledTaskRepository executor methods', () => {
 				expect(row.attempts).toBe(1); // counted once, not twice
 			});
 		});
+
+		describe('completeExpired', () => {
+			it('completes the task as succeeded, stamping finishedAt without failing it', async () => {
+				const task = await createExpiredRunning({ attempts: 0, maxAttempts: 1, leaseEpoch: 1 });
+
+				expect(await taskRepository.completeExpired({ id: task.id, claimedEpoch: 1 })).toBe(1);
+
+				const row = await reload(task.id);
+				expect(row.status).toBe('succeeded');
+				expect(row.finishedAt).not.toBeNull();
+				expect(row.errorMessage).toBeNull();
+			});
+
+			it('is a no-op at a stale epoch', async () => {
+				const task = await createExpiredRunning({ leaseEpoch: 5 });
+
+				expect(await taskRepository.completeExpired({ id: task.id, claimedEpoch: 4 })).toBe(0);
+				expect((await reload(task.id)).status).toBe('running');
+			});
+
+			it('is a no-op when the lease is still live (renewed since the sweep read)', async () => {
+				const task = await createExpiredRunning({
+					leaseEpoch: 1,
+					leaseExpiresAt: new Date(Date.now() + 60_000),
+				});
+
+				expect(await taskRepository.completeExpired({ id: task.id, claimedEpoch: 1 })).toBe(0);
+				expect((await reload(task.id)).status).toBe('running');
+			});
+
+			it('never lets two concurrent reapers complete the same expired lease', async () => {
+				const task = await createExpiredRunning({ leaseEpoch: 1 });
+
+				const [a, b] = await Promise.all([
+					taskRepository.completeExpired({ id: task.id, claimedEpoch: 1 }),
+					taskRepository.completeExpired({ id: task.id, claimedEpoch: 1 }),
+				]);
+
+				expect([a, b].sort()).toEqual([0, 1]); // exactly one call completed the row
+				expect((await reload(task.id)).status).toBe('succeeded');
+			});
+		});
 	});
 });

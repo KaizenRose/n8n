@@ -452,6 +452,20 @@ export class ScheduledTaskRepository extends Repository<ScheduledTask> {
 	}
 
 	/**
+	 * Reaper completion: an expired-lease `running` task that was already dispatched
+	 * (its effect happened) to terminal `succeeded`, on its last attempt. Recording it
+	 * failed would blame the scheduler for work that was done, and reclaiming it would
+	 * dispatch the same occurrence twice; completing it does neither. Same guard as
+	 * {@link deadLetterExpired}; terminal, so no epoch bump. Returns rows affected.
+	 */
+	async completeExpired(ref: ClaimedRef): Promise<number> {
+		return await this.runReaperUpdate(ref, {
+			status: ScheduledTaskStatus.Succeeded,
+			finishedAt: () => dbNowLiteral(this.isPostgres),
+		});
+	}
+
+	/**
 	 * Apply a guarded update: only touch the row this `claim` still owns (`running`,
 	 * same `host` and `leaseEpoch`). Returns rows affected; 0 is benign (the row was
 	 * deleted or reclaimed). The `leaseEpoch` match fences a stalled owner whose lease
