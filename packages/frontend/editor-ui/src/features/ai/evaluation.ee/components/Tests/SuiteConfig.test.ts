@@ -63,11 +63,12 @@ describe('SuiteConfig', () => {
 		expect(chip).toHaveTextContent('evaluations.tests.metric.correctness.option');
 	});
 
-	it('removes a metric from the suite when its chip remove is clicked', async () => {
+	it('removes a metric from the suite when its chip is clicked', async () => {
 		const store = setup();
 		store.selectedMetricKeys = ['correctness'];
 		const { getByTestId } = renderComponent();
-		await userEvent.click(getByTestId('tests-suite-config-metric-remove-correctness'));
+		// The chip is a single removable button: clicking it drops the metric.
+		await userEvent.click(getByTestId('tests-suite-config-metric-correctness'));
 		expect(store.selectedMetricKeys).not.toContain('correctness');
 	});
 

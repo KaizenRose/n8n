@@ -475,6 +475,30 @@ describe('useWizardHydration', () => {
 		]);
 	});
 
+	it('captures per-row case names without clobbering the open case name', async () => {
+		mocks.listEvaluationConfigs.mockResolvedValue([makeConfig()]);
+		mocks.getDataTableRowsApi.mockResolvedValue({
+			count: 2,
+			data: [
+				{ id: 1, createdAt: 't', updatedAt: 't', query: 'q1', caseName: '' },
+				{ id: 2, createdAt: 't', updatedAt: 't', query: 'q2', caseName: 'greeting' },
+			],
+		});
+
+		const store = useEvaluationsWizardSidepanelStore();
+		// A case is open in the detail view; its name must survive a late hydrate.
+		store.caseName = 'greeting';
+
+		const { hydrate } = useWizardHydration();
+		await hydrate();
+
+		// Names are captured per row for the overview and kept out of the inputs.
+		expect(store.datasetNamesByRow).toEqual(['', 'greeting']);
+		expect(store.datasetInputsByRow).toEqual([{ query: 'q1' }, { query: 'q2' }]);
+		// Hydrate must not reset the open case's name to row 0's.
+		expect(store.caseName).toBe('greeting');
+	});
+
 	it('does nothing when there is no existing config', async () => {
 		mocks.listEvaluationConfigs.mockResolvedValue([]);
 

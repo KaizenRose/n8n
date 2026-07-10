@@ -196,7 +196,10 @@ onBeforeUnmount(() => {
 				<div v-else-if="showEvaluationsPanel" :class="$style['setup-panel-wrapper']">
 					<TestsPanel />
 				</div>
-				<div v-else-if="showEvaluationsPaywall" :class="$style['setup-panel-wrapper']">
+				<div
+					v-else-if="showEvaluationsPaywall"
+					:class="[$style['setup-panel-wrapper'], $style['evaluations-paywall-wrapper']]"
+				>
 					<EvaluationsPaywall />
 				</div>
 				<FocusPanel
@@ -233,5 +236,11 @@ onBeforeUnmount(() => {
 	flex-direction: column;
 	height: calc(100% - 36px);
 	width: 100%;
+}
+
+// The paywall renders a bare action box; unlike the setup/tests panels it has no
+// internal padding, so inset it from the panel edges here.
+.evaluations-paywall-wrapper {
+	padding: var(--spacing--sm);
 }
 </style>

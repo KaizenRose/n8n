@@ -6,7 +6,6 @@ import { useI18n } from '@n8n/i18n';
 import {
 	N8nActionDropdown,
 	N8nButton,
-	N8nIcon,
 	N8nInput,
 	N8nOption,
 	N8nSelect,
@@ -102,35 +101,25 @@ watch(
 				/>
 			</N8nSelect>
 			<N8nText size="small" color="text-dark">
-				{{ locale.baseText('evaluations.tests.detail.receivesInput') }}
+				{{ locale.baseText('evaluations.tests.suite.receivesInput') }}
 			</N8nText>
 		</div>
 
-		<!-- Checks (suite-level) -->
+		<!-- Checks (suite-level). Each canned check is a removable chip: clicking it
+			(the leading × plus its label) drops the metric from the suite. -->
 		<div :class="$style.checks">
-			<N8nText size="xsmall" bold color="text-light" :class="$style.checksLabel">
-				{{ locale.baseText('evaluations.tests.suite.checks') }}
-			</N8nText>
-
-			<span
+			<N8nButton
 				v-for="metric in selectedCannedMetrics"
 				:key="metric.key"
-				:class="$style.chip"
+				variant="subtle"
+				size="small"
+				icon="x"
+				:aria-label="locale.baseText('evaluations.tests.detail.removeMetric')"
 				:data-test-id="`tests-suite-config-metric-${metric.key}`"
+				@click="removeMetric(metric.key)"
 			>
-				<N8nText size="xsmall" color="text-dark">
-					{{ locale.baseText(cannedMetricLabelKey(metric)) }}
-				</N8nText>
-				<button
-					type="button"
-					:class="$style.chipRemove"
-					:aria-label="locale.baseText('evaluations.tests.detail.removeMetric')"
-					:data-test-id="`tests-suite-config-metric-remove-${metric.key}`"
-					@click="removeMetric(metric.key)"
-				>
-					<N8nIcon icon="x" size="xsmall" />
-				</button>
-			</span>
+				{{ locale.baseText(cannedMetricLabelKey(metric)) }}
+			</N8nButton>
 
 			<!-- Custom checks: editable expression -->
 			<div
@@ -147,14 +136,15 @@ watch(
 					:placeholder="locale.baseText('evaluations.tests.metric.custom.placeholder')"
 					@update:model-value="wizardStore.updateCustomCheck(check.id, { expression: $event })"
 				/>
-				<button
-					type="button"
-					:class="$style.chipRemove"
+				<N8nButton
+					variant="ghost"
+					size="small"
+					icon-only
+					icon="x"
 					:aria-label="locale.baseText('evaluations.tests.detail.removeMetric')"
+					:data-test-id="`tests-suite-config-custom-remove-${check.id}`"
 					@click="wizardStore.removeCustomCheck(check.id)"
-				>
-					<N8nIcon icon="x" size="xsmall" />
-				</button>
+				/>
 			</div>
 
 			<N8nActionDropdown
@@ -164,7 +154,7 @@ watch(
 				@select="onAddMetric"
 			>
 				<template #activator>
-					<N8nButton type="tertiary" size="mini" icon="plus">
+					<N8nButton variant="ghost" size="small" icon="plus">
 						{{ locale.baseText('evaluations.tests.detail.addMetric') }}
 					</N8nButton>
 				</template>
@@ -203,21 +193,6 @@ watch(
 	gap: var(--spacing--2xs);
 }
 
-.checksLabel {
-	text-transform: uppercase;
-	margin-right: var(--spacing--3xs);
-}
-
-.chip {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--spacing--3xs);
-	padding: var(--spacing--4xs) var(--spacing--2xs);
-	border: var(--border);
-	border-radius: var(--radius--sm);
-	background-color: var(--background--subtle);
-}
-
 .customRow {
 	display: inline-flex;
 	align-items: center;
@@ -231,22 +206,6 @@ watch(
 	:global(.el-input__inner),
 	:global(input) {
 		font-family: var(--font-family--monospace, monospace);
-	}
-}
-
-.chipRemove {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	padding: 0;
-	background: none;
-	border: none;
-	color: var(--color--text--tint-1);
-	cursor: pointer;
-
-	&:hover,
-	&:focus-visible {
-		color: var(--color--danger);
 	}
 }
 </style>

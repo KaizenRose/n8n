@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { storeToRefs } from 'pinia';
-import { N8nOption, N8nSelect, N8nText } from '@n8n/design-system';
+import { N8nButton, N8nText } from '@n8n/design-system';
 import { useI18n } from '@n8n/i18n';
 import type { ExecutionSummary } from 'n8n-workflow';
 
@@ -9,7 +8,6 @@ import { useEvaluationsWizardSidepanelStore } from '../../wizardSidepanel.store'
 import { injectWorkflowDocumentStore } from '@/app/stores/workflowDocument.store';
 import { useExecutionsStore } from '@/features/execution/executions/executions.store';
 import { useToast } from '@/app/composables/useToast';
-import { useAiRootNodes } from '../../composables/useAiRootNodes';
 import { useCreateCaseFromExecution } from '../../composables/useCreateCaseFromExecution';
 import ExecutionRow from './ExecutionRow.vue';
 
@@ -20,10 +18,7 @@ const wizardStore = useEvaluationsWizardSidepanelStore();
 const workflowDocumentStore = injectWorkflowDocumentStore();
 const executionsStore = useExecutionsStore();
 const toast = useToast();
-const aiRootNodes = useAiRootNodes();
-const { createFromExecutionId } = useCreateCaseFromExecution();
-
-const { aiNodeName } = storeToRefs(wizardStore);
+const { createFromExecutionId, createManualCase } = useCreateCaseFromExecution();
 
 // ─── Executions to base a test case on ───────────────────────────────────────
 
@@ -53,6 +48,14 @@ async function handleCreateFromExecution(summary: ExecutionSummary) {
 		toast.showError(error, locale.baseText('evaluations.tests.seedFromExecution.error'));
 	}
 }
+
+async function handleCreateManual() {
+	try {
+		await createManualCase();
+	} catch (error) {
+		toast.showError(error, locale.baseText('evaluations.tests.seedFromExecution.error'));
+	}
+}
 </script>
 
 <template>
@@ -75,28 +78,8 @@ async function handleCreateFromExecution(summary: ExecutionSummary) {
 			</N8nText>
 		</div>
 
-		<!-- Choose an AI node + Choose an execution -->
+		<!-- The node under test is already chosen on the entry page. -->
 		<div :class="$style.controls">
-			<div :class="$style.field">
-				<N8nText size="small" color="text-dark">
-					{{ locale.baseText('evaluations.tests.chooseAiNode') }}
-				</N8nText>
-				<N8nSelect
-					v-model="aiNodeName"
-					size="small"
-					filterable
-					:placeholder="locale.baseText('evaluations.tests.chooseAiNode.placeholder')"
-					data-test-id="tests-list-ai-node-select"
-				>
-					<N8nOption
-						v-for="node in aiRootNodes"
-						:key="node.name"
-						:label="node.name"
-						:value="node.name"
-					/>
-				</N8nSelect>
-			</div>
-
 			<N8nText size="small" color="text-dark">
 				{{ locale.baseText('evaluations.tests.chooseExecution') }}
 			</N8nText>
@@ -117,6 +100,21 @@ async function handleCreateFromExecution(summary: ExecutionSummary) {
 			<N8nText size="small" color="text-light">
 				{{ locale.baseText('evaluations.tests.executions.empty') }}
 			</N8nText>
+		</div>
+
+		<!-- Manual creation: secondary path (starts a blank case, no prefill) -->
+		<div :class="$style.manual">
+			<N8nText size="small" color="text-light">
+				{{ locale.baseText('evaluations.tests.createManually.hint') }}
+			</N8nText>
+			<N8nButton
+				variant="outline"
+				size="xsmall"
+				data-test-id="tests-list-create-manual"
+				@click="handleCreateManual"
+			>
+				{{ locale.baseText('evaluations.tests.createManually') }}
+			</N8nButton>
 		</div>
 	</div>
 </template>
@@ -153,14 +151,17 @@ async function handleCreateFromExecution(summary: ExecutionSummary) {
 	padding: 0 var(--spacing--md) var(--spacing--md);
 }
 
-.field {
-	display: flex;
-	flex-direction: column;
-	gap: var(--spacing--2xs);
-}
-
 .empty {
 	padding: var(--spacing--md);
 	text-align: center;
+}
+
+.manual {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--spacing--2xs);
+	padding: var(--spacing--md);
+	border-top: var(--border);
 }
 </style>

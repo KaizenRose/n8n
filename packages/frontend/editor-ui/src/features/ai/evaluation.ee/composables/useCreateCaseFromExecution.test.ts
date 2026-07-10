@@ -6,9 +6,17 @@ import { useCreateCaseFromExecution } from './useCreateCaseFromExecution';
 import { useEvaluationsWizardSidepanelStore } from '../wizardSidepanel.store';
 
 const mockFetchExecution = vi.fn();
+const mockFetchExecutions = vi.fn();
 
 vi.mock('@/features/execution/executions/executions.store', () => ({
-	useExecutionsStore: () => ({ fetchExecution: mockFetchExecution }),
+	useExecutionsStore: () => ({
+		fetchExecution: mockFetchExecution,
+		fetchExecutions: mockFetchExecutions,
+	}),
+}));
+
+vi.mock('@/app/stores/workflowDocument.store', () => ({
+	injectWorkflowDocumentStore: () => ({ value: { workflowId: 'wf-1' } }),
 }));
 
 vi.mock('@/app/composables/useWorkflowId', async () => {
@@ -34,6 +42,7 @@ describe('useCreateCaseFromExecution', () => {
 	beforeEach(() => {
 		setActivePinia(createTestingPinia({ stubActions: false }));
 		mockFetchExecution.mockReset().mockResolvedValue(execution);
+		mockFetchExecutions.mockReset().mockResolvedValue({ results: [] });
 	});
 
 	it('seeds a new case from an execution and opens the detail', () => {
@@ -66,5 +75,40 @@ describe('useCreateCaseFromExecution', () => {
 		mockFetchExecution.mockResolvedValue(null);
 		const { createFromExecutionId } = useCreateCaseFromExecution();
 		expect(await createFromExecutionId('missing')).toBe(false);
+	});
+
+	it('start-from-scratch resolves the last non-eval execution for the field shape without prefilling values', async () => {
+		const store = useEvaluationsWizardSidepanelStore();
+		mockFetchExecutions.mockResolvedValue({
+			results: [
+				{ id: 'exec-eval', mode: 'evaluation' },
+				{ id: 'exec-1', mode: 'manual' },
+			],
+		});
+		const { createManualCase } = useCreateCaseFromExecution();
+
+		await createManualCase();
+
+		// The newest real (non-eval) run is resolved and used for the field shape.
+		expect(mockFetchExecution).toHaveBeenCalledWith('exec-1');
+		expect(store.seedExecution).toEqual(execution);
+		// Values stay blank — only the shape is borrowed.
+		expect(store.prefillInputsFromExecution).toBe(false);
+		expect(store.inputs).toEqual({});
+		expect(store.expectedValues).toEqual({});
+		expect(store.viewMode).toBe('detail');
+		expect(store.activeRowIndex).toBeNull();
+	});
+
+	it('start-from-scratch still opens a blank case when there is no prior run', async () => {
+		const store = useEvaluationsWizardSidepanelStore();
+		mockFetchExecutions.mockResolvedValue({ results: [] });
+		const { createManualCase } = useCreateCaseFromExecution();
+
+		await createManualCase();
+
+		expect(store.seedExecution).toBeNull();
+		expect(store.prefillInputsFromExecution).toBe(false);
+		expect(store.viewMode).toBe('detail');
 	});
 });

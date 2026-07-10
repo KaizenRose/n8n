@@ -31,7 +31,7 @@ import {
 import type { EvaluationConfigDto, UpsertEvaluationConfigDto } from '@n8n/api-types';
 import { useEvaluationStore } from '../evaluation.store';
 import { useSliceInputs } from './useSliceInputs';
-import { getExpectedFieldsForMetrics } from '../evaluation.constants';
+import { getExpectedFieldsForMetrics, TEST_CASE_NAME_COLUMN } from '../evaluation.constants';
 import { buildEvaluationConfigDto } from './buildEvaluationConfigDto';
 
 // ---------------------------------------------------------------------------
@@ -51,34 +51,39 @@ export function useTestCasePersistence() {
 
 	const isPersisting = ref(false);
 
+	type PersistCaseResult =
+		| { ok: true; configId: string; resolvedIndex: number; isNewCase: boolean }
+		| { ok: false; error: unknown };
+
 	/**
 	 * Persist the currently-edited test case to the data table (INSERT when
-	 * `activeRowIndex` is null, UPDATE otherwise) and then dispatch a test run
-	 * scoped to that single row via `rowIndices`.
+	 * `activeRowIndex` is null, UPDATE otherwise) plus its evaluation config,
+	 * without dispatching a run. Rolls back its own mutations on failure. The
+	 * caller owns the `isPersisting` guard.
 	 */
-	async function persistAndRunCase(trigger: 'initial' | 'run_again' = 'initial'): Promise<boolean> {
-		if (isPersisting.value) return false;
-
+	async function persistCase(): Promise<PersistCaseResult> {
 		const wf = workflowDocumentStore.value;
 		const projectId = wf?.homeProject?.id;
 		const workflowId = wf?.workflowId;
 		if (!projectId || !workflowId) {
-			showPersistError(new Error('Missing project or workflow context'));
-			return false;
+			return { ok: false, error: new Error('Missing project or workflow context') };
 		}
 
 		const slice = resolveSlice();
-		if (!slice.ok) {
-			showPersistError(new Error(slice.reason));
-			return false;
-		}
+		if (!slice.ok) return { ok: false, error: new Error(slice.reason) };
 
 		const inputNames = sliceInputs.value.fieldNames;
 		const expectedFields = getExpectedFieldsForMetrics(wizardStore.selectedMetricKeys);
 		// Dedupe: an input column and an expected column can share a name.
 		const seenColumns = new Set<string>();
 		const requiredColumns: DataTableColumnCreatePayload[] = [];
-		for (const name of [...inputNames, ...expectedFields.map((f) => f.name)]) {
+		// `TEST_CASE_NAME_COLUMN` holds the per-case name; kept out of the config's
+		// input/expected mapping so runs ignore it.
+		for (const name of [
+			...inputNames,
+			...expectedFields.map((f) => f.name),
+			TEST_CASE_NAME_COLUMN,
+		]) {
 			if (seenColumns.has(name)) continue;
 			seenColumns.add(name);
 			requiredColumns.push({ name, type: 'string' as const });
@@ -96,10 +101,7 @@ export function useTestCasePersistence() {
 			customChecks: wizardStore.customChecks,
 			dataTableId: '__placeholder__',
 		});
-		if (!dryRun.ok) {
-			showPersistError(new Error(dryRun.reason));
-			return false;
-		}
+		if (!dryRun.ok) return { ok: false, error: new Error(dryRun.reason) };
 
 		const tableName = `Evaluation: ${wf.name ?? 'workflow'}`.slice(0, 120);
 		const configName = tableName;
@@ -111,9 +113,6 @@ export function useTestCasePersistence() {
 		let createdConfigId: string | undefined;
 		let priorConfigSnapshot: { id: string; payload: UpsertEvaluationConfigDto } | undefined;
 
-		isPersisting.value = true;
-		let configId: string | undefined;
-		let resolvedIndex: number;
 		const isNewCase = wizardStore.activeRowIndex === null;
 
 		try {
@@ -123,7 +122,9 @@ export function useTestCasePersistence() {
 			const row: DataTableRow = {};
 			for (const name of inputNames) row[name] = wizardStore.inputs[name] ?? '';
 			for (const f of expectedFields) row[f.name] = wizardStore.expectedValues[f.name] ?? '';
+			row[TEST_CASE_NAME_COLUMN] = wizardStore.caseName ?? '';
 
+			let resolvedIndex: number;
 			if (isNewCase) {
 				// ADD path: determine append index then insert.
 				const countResult = await getDataTableRowsApi(
@@ -193,7 +194,7 @@ export function useTestCasePersistence() {
 			} else {
 				priorConfigSnapshot = { id: ensuredConfig.id, payload: ensuredConfig.priorPayload };
 			}
-			configId = ensuredConfig.id;
+			return { ok: true, configId: ensuredConfig.id, resolvedIndex, isNewCase };
 		} catch (error) {
 			await rollback(projectId, workflowId, {
 				createdTableId,
@@ -201,35 +202,75 @@ export function useTestCasePersistence() {
 				createdConfigId,
 				priorConfigSnapshot,
 			});
-			showPersistError(error);
-			isPersisting.value = false;
-			return false;
+			return { ok: false, error };
 		}
+	}
 
-		// Don't roll back on dispatch failure — config is intact, retry is safe.
+	/**
+	 * Persist the currently-edited test case (row + config) without running it.
+	 * Used for auto-save on edit so a case is never lost just because it hasn't
+	 * been run yet. When `silent`, failures (e.g. node not yet chosen) are
+	 * swallowed — suitable for debounced auto-save.
+	 */
+	async function saveCase(opts?: { silent?: boolean }): Promise<boolean> {
+		if (isPersisting.value) return false;
+		isPersisting.value = true;
 		try {
-			wizardStore.setActiveRunId(null);
-			const dispatched = await evaluationStore.startTestRun(workflowId, {
-				evaluationConfigId: configId,
-				compileFromConfig: true,
-				rowIndices: [resolvedIndex],
-			});
-			wizardStore.setActiveRunId(dispatched?.testRunId ?? null);
-			telemetry.track('User ran evaluation', {
-				workflow_id: workflowId,
-				run_id: dispatched?.testRunId ?? null,
-				row_index: resolvedIndex,
-				is_new_case: isNewCase,
-				trigger,
-				metric_count: wizardStore.selectedMetricKeys.length,
-				custom_check_count: wizardStore.customChecks.length,
-				slice_mode: wizardStore.isSliceMode,
-			});
-			await evaluationStore.fetchTestRuns(workflowId);
+			const result = await persistCase();
+			if (!result.ok) {
+				if (!opts?.silent) showPersistError(result.error);
+				return false;
+			}
 			return true;
-		} catch (error) {
-			toast.showError(error, locale.baseText('evaluations.wizardSidepanel.step2.dispatchError'));
-			return false;
+		} finally {
+			isPersisting.value = false;
+		}
+	}
+
+	/**
+	 * Persist the currently-edited test case and then dispatch a test run scoped
+	 * to that single row via `rowIndices`.
+	 */
+	async function persistAndRunCase(trigger: 'initial' | 'run_again' = 'initial'): Promise<boolean> {
+		if (isPersisting.value) return false;
+		isPersisting.value = true;
+
+		try {
+			const result = await persistCase();
+			if (!result.ok) {
+				showPersistError(result.error);
+				return false;
+			}
+
+			const wf = workflowDocumentStore.value;
+			const workflowId = wf?.workflowId as string;
+			const { configId, resolvedIndex, isNewCase } = result;
+
+			// Don't roll back on dispatch failure — config is intact, retry is safe.
+			try {
+				wizardStore.setActiveRunId(null);
+				const dispatched = await evaluationStore.startTestRun(workflowId, {
+					evaluationConfigId: configId,
+					compileFromConfig: true,
+					rowIndices: [resolvedIndex],
+				});
+				wizardStore.setActiveRunId(dispatched?.testRunId ?? null);
+				telemetry.track('User ran evaluation', {
+					workflow_id: workflowId,
+					run_id: dispatched?.testRunId ?? null,
+					row_index: resolvedIndex,
+					is_new_case: isNewCase,
+					trigger,
+					metric_count: wizardStore.selectedMetricKeys.length,
+					custom_check_count: wizardStore.customChecks.length,
+					slice_mode: wizardStore.isSliceMode,
+				});
+				await evaluationStore.fetchTestRuns(workflowId);
+				return true;
+			} catch (error) {
+				toast.showError(error, locale.baseText('evaluations.wizardSidepanel.step2.dispatchError'));
+				return false;
+			}
 		} finally {
 			isPersisting.value = false;
 		}
@@ -258,7 +299,13 @@ export function useTestCasePersistence() {
 		const expectedFields = getExpectedFieldsForMetrics(wizardStore.selectedMetricKeys);
 		const seenColumns = new Set<string>();
 		const requiredColumns: DataTableColumnCreatePayload[] = [];
-		for (const name of [...inputNames, ...expectedFields.map((f) => f.name)]) {
+		// `TEST_CASE_NAME_COLUMN` holds the per-case name; kept out of the config's
+		// input/expected mapping so runs ignore it.
+		for (const name of [
+			...inputNames,
+			...expectedFields.map((f) => f.name),
+			TEST_CASE_NAME_COLUMN,
+		]) {
 			if (seenColumns.has(name)) continue;
 			seenColumns.add(name);
 			requiredColumns.push({ name, type: 'string' as const });
@@ -343,6 +390,49 @@ export function useTestCasePersistence() {
 		} catch (error) {
 			toast.showError(error, locale.baseText('evaluations.wizardSidepanel.step2.dispatchError'));
 			return false;
+		}
+	}
+
+	/**
+	 * Delete the currently-open test case's row from the data table. Resolves the
+	 * table via the workflow's evaluation config and the row via `activeRowId`
+	 * (falling back to a lookup by `activeRowIndex`). Leaves the config untouched.
+	 */
+	async function deleteCase(): Promise<boolean> {
+		if (isPersisting.value) return false;
+		const wf = workflowDocumentStore.value;
+		const projectId = wf?.homeProject?.id;
+		const workflowId = wf?.workflowId;
+		const rowIndex = wizardStore.activeRowIndex;
+		if (!projectId || !workflowId || rowIndex === null) return false;
+
+		isPersisting.value = true;
+		try {
+			const configs = await listEvaluationConfigs(rootStore.restApiContext, workflowId);
+			const canonicalName = `Evaluation: ${wf.name ?? 'workflow'}`.slice(0, 120);
+			const config = configs.find((c) => c.name === canonicalName) ?? configs[configs.length - 1];
+			if (!config || config.datasetSource !== 'data_table') {
+				throw new Error('No data table found for this evaluation');
+			}
+			const tableId = config.datasetRef.dataTableId;
+
+			let rowId = wizardStore.activeRowId;
+			if (rowId === null) {
+				const fetched = await getDataTableRowsApi(rootStore.restApiContext, tableId, projectId, {
+					skip: rowIndex,
+					take: 1,
+				});
+				rowId = numericRowId(fetched.data[0]?.id) ?? null;
+			}
+			if (rowId === null) throw new Error(`Could not resolve row id for index ${rowIndex}`);
+
+			await deleteDataTableRowsApi(rootStore.restApiContext, tableId, [rowId], projectId);
+			return true;
+		} catch (error) {
+			showPersistError(error);
+			return false;
+		} finally {
+			isPersisting.value = false;
 		}
 	}
 
@@ -567,7 +657,7 @@ export function useTestCasePersistence() {
 		toast.showError(error, locale.baseText('evaluations.wizardSidepanel.step2.persistError'));
 	}
 
-	return { persistAndRunCase, runAll, saveConfig, isPersisting };
+	return { persistAndRunCase, saveCase, runAll, saveConfig, deleteCase, isPersisting };
 }
 
 // ---------------------------------------------------------------------------

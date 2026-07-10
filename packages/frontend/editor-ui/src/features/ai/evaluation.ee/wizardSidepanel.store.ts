@@ -49,6 +49,15 @@ export const useEvaluationsWizardSidepanelStore = defineStore(
 		// Per-row INPUT values, indexed by dataset position (mirrors
 		// `datasetExpectedByRow` which holds per-row expected values).
 		const datasetInputsByRow = ref<Array<Record<string, string>>>([]);
+		// Per-row user-facing case names, indexed by dataset position. Empty string
+		// for rows without a name (older rows, or before one is typed).
+		const datasetNamesByRow = ref<string[]>([]);
+		// The name of the case currently open in the detail view.
+		const caseName = ref<string>('');
+		// Whether the form should prefill input values from the resolved execution.
+		// A "start from scratch" case still derives its field shape from the last
+		// run but keeps the values blank, so this is turned off for it.
+		const prefillInputsFromExecution = ref(true);
 		// Tests panel navigation — which screen is visible.
 		// list: results list (index) · create: execution picker · detail: case form.
 		const viewMode = ref<'list' | 'create' | 'detail'>('list');
@@ -93,6 +102,9 @@ export const useEvaluationsWizardSidepanelStore = defineStore(
 			expectedValues.value = {};
 			datasetExpectedByRow.value = [];
 			datasetInputsByRow.value = [];
+			datasetNamesByRow.value = [];
+			caseName.value = '';
+			prefillInputsFromExecution.value = true;
 			viewMode.value = 'list';
 			activeRowIndex.value = null;
 			activeRowId.value = null;
@@ -230,6 +242,7 @@ export const useEvaluationsWizardSidepanelStore = defineStore(
 			activeRowIndex.value = index;
 			if (index === null) {
 				activeRowId.value = null;
+				caseName.value = '';
 			} else {
 				// Editing an existing row uses its saved data, never a seed execution.
 				seedExecution.value = null;
@@ -239,7 +252,16 @@ export const useEvaluationsWizardSidepanelStore = defineStore(
 				const rowExpected = datasetExpectedByRow.value[index];
 				if (rowInputs) inputs.value = { ...rowInputs };
 				if (rowExpected) expectedValues.value = { ...rowExpected };
+				caseName.value = datasetNamesByRow.value[index] ?? '';
 			}
+		}
+
+		function setCaseName(name: string) {
+			caseName.value = name;
+		}
+
+		function setPrefillInputsFromExecution(value: boolean) {
+			prefillInputsFromExecution.value = value;
 		}
 
 		function setSeedExecution(execution: IExecutionResponse | null) {
@@ -277,6 +299,9 @@ export const useEvaluationsWizardSidepanelStore = defineStore(
 			expectedValues,
 			datasetExpectedByRow,
 			datasetInputsByRow,
+			datasetNamesByRow,
+			caseName,
+			prefillInputsFromExecution,
 			viewMode,
 			activeRowIndex,
 			activeRowId,
@@ -311,6 +336,8 @@ export const useEvaluationsWizardSidepanelStore = defineStore(
 			openList,
 			openCreate,
 			openDetail,
+			setCaseName,
+			setPrefillInputsFromExecution,
 			setSeedExecution,
 			setPendingSeedExecution,
 			setActiveRow,

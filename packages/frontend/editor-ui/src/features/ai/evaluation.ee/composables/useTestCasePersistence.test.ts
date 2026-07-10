@@ -333,7 +333,7 @@ describe('useTestCasePersistence', () => {
 			expect(mocks.insertDataTableRowApi).toHaveBeenCalledWith(
 				mocks.restApiContext,
 				'tbl-1',
-				{ input: 'hello' },
+				{ input: 'hello', caseName: '' },
 				'proj-456',
 			);
 			// setActiveRow called with (appendIndex=5, insertedId=5)
@@ -413,7 +413,7 @@ describe('useTestCasePersistence', () => {
 				mocks.restApiContext,
 				'tbl-1',
 				99,
-				{ input: 'hello' },
+				{ input: 'hello', caseName: '' },
 				'proj-456',
 			);
 			expect(mocks.startTestRun).toHaveBeenCalledWith('wf-123', {
@@ -474,7 +474,7 @@ describe('useTestCasePersistence', () => {
 				mocks.restApiContext,
 				'tbl-1',
 				77,
-				{ input: 'hello' },
+				{ input: 'hello', caseName: '' },
 				'proj-456',
 			);
 			expect(mocks.startTestRun).toHaveBeenCalledWith('wf-123', {

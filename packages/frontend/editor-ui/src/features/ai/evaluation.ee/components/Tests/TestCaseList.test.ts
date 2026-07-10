@@ -93,11 +93,11 @@ describe('TestCaseList', () => {
 		mockFetchExecution.mockReset().mockResolvedValue(null);
 	});
 
-	it('renders the root and the AI node select', () => {
+	it('renders the root and the manual-creation option', () => {
 		setup();
 		const { getByTestId } = renderComponent();
 		expect(getByTestId('tests-list')).toBeInTheDocument();
-		expect(getByTestId('tests-list-ai-node-select')).toBeInTheDocument();
+		expect(getByTestId('tests-list-create-manual')).toBeInTheDocument();
 	});
 
 	it('renders an ExecutionRow per successful non-eval execution', async () => {

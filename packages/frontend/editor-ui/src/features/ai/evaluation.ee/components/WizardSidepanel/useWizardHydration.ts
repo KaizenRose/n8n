@@ -16,6 +16,7 @@ import { useAiRootNodes } from '../../composables/useAiRootNodes';
 import {
 	CANNED_METRIC_EXPECTED_FIELDS,
 	LM_SUBNODE_TYPE_TO_CHATHUB_PROVIDER,
+	TEST_CASE_NAME_COLUMN,
 	type CannedMetricKey,
 } from '../../evaluation.constants';
 import { stringifyValue } from '../../evaluation.utils';
@@ -161,37 +162,44 @@ export function useWizardHydration() {
 		// Per-row expected values keep each result case mapped to its own dataset
 		// row (by `runIndex`). The first row additionally seeds the Step-2 form's
 		// inputs/expected fields.
-		wizardStore.datasetExpectedByRow = rows.map((row) => splitDatasetRow(row).expected);
-		wizardStore.datasetInputsByRow = rows.map((row) => splitDatasetRow(row).inputs);
-		const first = rows[0];
+		const split = rows.map((row) => splitDatasetRow(row));
+		wizardStore.datasetExpectedByRow = split.map((s) => s.expected);
+		wizardStore.datasetInputsByRow = split.map((s) => s.inputs);
+		wizardStore.datasetNamesByRow = split.map((s) => s.name);
+		const first = split[0];
 		if (!first) return;
-		const { inputs, expected } = splitDatasetRow(first);
-		wizardStore.inputs = inputs;
-		wizardStore.expectedValues = expected;
+		wizardStore.inputs = first.inputs;
+		wizardStore.expectedValues = first.expected;
+		// `caseName` is per-active-row and owned by `openDetail`. Seeding it from
+		// row 0 here would clobber the open case's name when a late hydrate resolves,
+		// and the next auto-save would then persist that wrong (empty) name.
 	}
 
 	return { hydrate, isHydrating };
 }
 
 // Splits a data table row into the expected-output columns (matched against the
-// canned metrics' field names) and the remaining input columns. The synthetic
-// id/timestamp columns are dropped.
+// canned metrics' field names), the reserved case-name column, and the remaining
+// input columns. The synthetic id/timestamp columns are dropped.
 function splitDatasetRow(row: Record<string, unknown>): {
 	inputs: Record<string, string>;
 	expected: Record<string, string>;
+	name: string;
 } {
 	const inputs: Record<string, string> = {};
 	const expected: Record<string, string> = {};
+	let name = '';
 	const expectedFieldNames = new Set(
 		Object.values(CANNED_METRIC_EXPECTED_FIELDS).map((f) => f.name),
 	);
 	for (const [key, value] of Object.entries(row)) {
 		if (key === 'id' || key === 'createdAt' || key === 'updatedAt') continue;
 		const stringified = stringifyValue(value);
-		if (expectedFieldNames.has(key)) expected[key] = stringified;
+		if (key === TEST_CASE_NAME_COLUMN) name = stringified;
+		else if (expectedFieldNames.has(key)) expected[key] = stringified;
 		else inputs[key] = stringified;
 	}
-	return { inputs, expected };
+	return { inputs, expected, name };
 }
 
 type CannedDecode = { key: CannedMetricKey; judge?: JudgeSelection };

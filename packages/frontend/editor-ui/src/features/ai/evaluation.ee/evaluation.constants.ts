@@ -7,6 +7,10 @@ import type { IconColor } from '@n8n/design-system/types/icon';
 import type { BaseTextKey } from '@n8n/i18n';
 import type { MetricCategory } from './evaluation.utils';
 
+// Reserved data-table column holding a case's user-facing name. Excluded from
+// input/expected fields and ignored by runs — it exists only for the UI.
+export const TEST_CASE_NAME_COLUMN = 'caseName';
+
 // Values must remain ChatHubLLMProvider members so JudgeSelection round-trips.
 export const LM_SUBNODE_TYPE_TO_CHATHUB_PROVIDER: Record<string, ChatHubLLMProvider> = {
 	'@n8n/n8n-nodes-langchain.lmChatOpenAi': 'openai',
@@ -224,7 +228,7 @@ const testRunErrorDictionary: Partial<Record<TestRunErrorCode, BaseTextKey>> = {
 	PARTIAL_CASES_FAILED: 'evaluation.runDetail.error.partialCasesFailed',
 } as const;
 
-export const getErrorBaseKey = (errorCode?: string): string => {
+export const getErrorBaseKey = (errorCode?: string): BaseTextKey | '' => {
 	return (
 		testCaseErrorDictionary[errorCode as TestCaseExecutionErrorCodes] ??
 		testRunErrorDictionary[errorCode as TestRunErrorCode] ??

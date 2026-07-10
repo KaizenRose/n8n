@@ -142,10 +142,13 @@ const fallbackUserExecution = ref<IExecutionResponse | null>(null);
 const sliceInputs = useSliceInputs({ fallbackExecution: fallbackUserExecution });
 
 // Seed the form inputs from the resolved execution shape, preserving user edits.
+// A "start from scratch" case still resolves its field shape from the run but
+// keeps values blank, so skip value-seeding while its prefill flag is off.
 watch(
 	sliceInputs,
 	({ values, fieldNames }) => {
 		if (fieldNames.length === 0) return;
+		if (!wizardStore.prefillInputsFromExecution) return;
 		wizardStore.seedInputs(values);
 	},
 	{ immediate: true },

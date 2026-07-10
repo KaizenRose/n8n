@@ -8,7 +8,7 @@ import { useEvaluationStore } from '../../evaluation.store';
 import { useExecutionsStore } from '@/features/execution/executions/executions.store';
 import type { IExecutionResponse } from '@/features/execution/executions/executions.types';
 import { injectWorkflowDocumentStore } from '@/app/stores/workflowDocument.store';
-import { CANNED_METRICS, cannedMetricLabelKey } from '../../evaluation.constants';
+import { CANNED_METRICS, cannedMetricLabelKey, getErrorBaseKey } from '../../evaluation.constants';
 import {
 	extractCaseAnswer,
 	getMetricCategory,
@@ -39,10 +39,12 @@ const workflowDocumentStore = injectWorkflowDocumentStore();
 
 const expanded = ref(false);
 
-const title = computed(() =>
-	locale.baseText('evaluations.tests.list.caseLabel', {
-		interpolate: { index: props.index + 1 },
-	}),
+const title = computed(
+	() =>
+		wizardStore.datasetNamesByRow[props.index] ||
+		locale.baseText('evaluations.tests.list.caseLabel', {
+			interpolate: { index: props.index + 1 },
+		}),
 );
 
 const inputEntries = computed<Array<{ name: string; value: string }>>(() => {
@@ -105,6 +107,9 @@ const hasResult = computed(
 
 const runPassed = computed(() => caseExecution.value?.status === 'success');
 
+// A terminal case that didn't pass — we surface why beneath the run label.
+const runFailed = computed(() => hasResult.value && !runPassed.value);
+
 type MetricBadge = { key: string; label: string; text: string; passed: boolean };
 
 // Per-check score badges for this case (excludes token/time metrics).
@@ -157,10 +162,12 @@ async function loadCaseExecution(executionId: string) {
 	}
 }
 
+// Load the full execution when the card is expanded (for the output) or when
+// the case failed (so its error message is shown without needing to expand).
 watch(
-	[expanded, () => caseExecution.value?.executionId],
-	([isExpanded, executionId]) => {
-		if (!isExpanded || !executionId) return;
+	[expanded, runFailed, () => caseExecution.value?.executionId],
+	([isExpanded, failed, executionId]) => {
+		if (!executionId || (!isExpanded && !failed)) return;
 		if (caseExecutionData.value?.id === executionId) return;
 		void loadCaseExecution(executionId);
 	},
@@ -170,6 +177,19 @@ watch(
 const outputText = computed(() =>
 	extractCaseAnswer(caseExecutionData.value, endNodeName.value, caseExecution.value?.outputs),
 );
+
+// Why the run failed: the workflow's own error message when available, else the
+// mapped error-code message, else a generic fallback.
+const failureReason = computed(() => {
+	if (!runFailed.value) return '';
+	const executionError = caseExecutionData.value?.data?.resultData?.error?.message;
+	if (executionError) return executionError;
+	const errorKey = getErrorBaseKey(caseExecution.value?.errorCode);
+	if (errorKey && locale.exists(errorKey)) {
+		return locale.baseText(errorKey, { interpolate: { link: '' } }).trim();
+	}
+	return locale.baseText('evaluations.tests.results.runFailed');
+});
 
 function toggle() {
 	expanded.value = !expanded.value;
@@ -255,6 +275,17 @@ function openEdit() {
 					}}
 				</N8nText>
 			</div>
+
+			<!-- Failure reason (shown for a failed run, collapsed or expanded) -->
+			<N8nText
+				v-if="runFailed && failureReason"
+				size="small"
+				color="danger"
+				:class="$style.failureReason"
+				:data-test-id="`tests-result-error-${index}`"
+			>
+				{{ failureReason }}
+			</N8nText>
 
 			<template v-if="expanded">
 				<N8nText size="small" color="text-light">
@@ -410,6 +441,11 @@ function openEdit() {
 }
 
 .output {
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.failureReason {
 	white-space: pre-wrap;
 	word-break: break-word;
 }

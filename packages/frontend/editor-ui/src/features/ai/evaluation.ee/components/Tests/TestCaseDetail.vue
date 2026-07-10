@@ -1,10 +1,20 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { storeToRefs } from 'pinia';
+import { useDebounceFn } from '@vueuse/core';
 import { useI18n, type BaseTextKey } from '@n8n/i18n';
-import { N8nActionDropdown, N8nButton, N8nIcon, N8nInput, N8nText } from '@n8n/design-system';
+import {
+	N8nActionDropdown,
+	N8nButton,
+	N8nIcon,
+	N8nInlineTextEdit,
+	N8nInput,
+	N8nText,
+} from '@n8n/design-system';
 import { getParentNodes, mapConnectionsByDestination, NodeConnectionTypes } from 'n8n-workflow';
 
+import { DEBOUNCE_TIME, getDebounceTime, MODAL_CONFIRM } from '@/app/constants';
+import { useMessage } from '@/app/composables/useMessage';
 import { injectWorkflowDocumentStore } from '@/app/stores/workflowDocument.store';
 
 import { useEvaluationsWizardSidepanelStore } from '../../wizardSidepanel.store';
@@ -29,6 +39,7 @@ const METRIC_SENTENCE_KEY: Record<CannedMetricKey, BaseTextKey> = {
 const wizardStore = useEvaluationsWizardSidepanelStore();
 const workflowDocumentStore = injectWorkflowDocumentStore();
 const locale = useI18n();
+const message = useMessage();
 const {
 	selectedMetricKeys,
 	customChecks,
@@ -37,10 +48,45 @@ const {
 	expectedValues,
 	inputs,
 	aiNodeName,
+	caseName,
 } = storeToRefs(wizardStore);
 
-const { persistAndRunCase, isPersisting } = useTestCasePersistence();
+const { persistAndRunCase, saveCase, deleteCase, isPersisting } = useTestCasePersistence();
 const sliceInputs = useSliceInputs();
+
+// ─── Auto-save ─────────────────────────────────────────────────────────────
+// Persist the case (row + config) shortly after an edit so work is never lost
+// just because it hasn't been run yet. Only genuine user edits schedule a save —
+// programmatic seeding/hydration of `inputs` must not create a stray row.
+const hasUnsavedEdits = ref(false);
+
+const scheduleSave = useDebounceFn(async () => {
+	const ok = await saveCase({ silent: true });
+	if (ok) hasUnsavedEdits.value = false;
+}, getDebounceTime(DEBOUNCE_TIME.API.AUTOSAVE));
+
+function onInputEdit(name: string, value: string) {
+	wizardStore.setInputValue(name, value);
+	hasUnsavedEdits.value = true;
+	void scheduleSave();
+}
+
+function onExpectedEdit(name: string, value: string) {
+	wizardStore.setExpectedValue(name, value);
+	hasUnsavedEdits.value = true;
+	void scheduleSave();
+}
+
+function onNameEdit(value: string) {
+	wizardStore.setCaseName(value);
+	hasUnsavedEdits.value = true;
+	void scheduleSave();
+}
+
+// Once the first case has been added (persisted or run), offer a CTA to add more.
+const hasCases = computed(
+	() => wizardStore.datasetInputsByRow.length > 0 || activeRunId.value !== null,
+);
 
 // ─── Header ──────────────────────────────────────────────────────────────────
 
@@ -51,15 +97,42 @@ const caseTitle = computed(() => {
 });
 
 const caseMenuItems = computed(() => [
-	{ id: 'back', label: locale.baseText('evaluations.tests.detail.back') },
+	{
+		id: 'delete',
+		label: locale.baseText('evaluations.tests.detail.delete'),
+		// Only an already-persisted case (has a row) can be deleted.
+		disabled: activeRowIndex.value === null,
+	},
 ]);
 
 function onCaseMenu(action: string) {
-	if (action === 'back') wizardStore.openList();
+	if (action === 'delete') void handleDelete();
 }
 
-function handleBack() {
+async function handleBack() {
+	// Flush a pending edit so the case survives navigating away before the
+	// debounced auto-save has fired.
+	if (hasUnsavedEdits.value) {
+		hasUnsavedEdits.value = false;
+		await saveCase({ silent: true });
+	}
 	wizardStore.openList();
+}
+
+async function handleDelete() {
+	const confirmed = await message.confirm(
+		locale.baseText('evaluations.tests.detail.delete.confirm.message'),
+		locale.baseText('evaluations.tests.detail.delete.confirm.title'),
+		{
+			confirmButtonText: locale.baseText('generic.delete'),
+			cancelButtonText: locale.baseText('generic.cancel'),
+		},
+	);
+	if (confirmed !== MODAL_CONFIRM) return;
+	// Cancel any pending auto-save so it can't re-create the row we just deleted.
+	hasUnsavedEdits.value = false;
+	const ok = await deleteCase();
+	if (ok) wizardStore.openList();
 }
 
 // ─── Metrics ─────────────────────────────────────────────────────────────────
@@ -102,7 +175,7 @@ function toggleTool(name: string) {
 	const next = new Set(selectedTools.value);
 	if (next.has(name)) next.delete(name);
 	else next.add(name);
-	wizardStore.setExpectedValue('expectedTools', Array.from(next).join(', '));
+	onExpectedEdit('expectedTools', Array.from(next).join(', '));
 }
 
 // ─── Run / result ────────────────────────────────────────────────────────────
@@ -135,9 +208,14 @@ async function handleRun() {
 					</N8nText>
 				</button>
 				<N8nText size="small" color="text-light">/</N8nText>
-				<N8nText size="small" color="text-dark" bold :class="$style.caseTitle">
-					{{ caseTitle }}
-				</N8nText>
+				<N8nInlineTextEdit
+					:model-value="caseName"
+					:placeholder="caseTitle"
+					max-width="100%"
+					:class="$style.caseName"
+					data-test-id="tests-detail-name"
+					@update:model-value="onNameEdit"
+				/>
 			</div>
 			<N8nActionDropdown
 				:items="caseMenuItems"
@@ -147,8 +225,17 @@ async function handleRun() {
 				@select="onCaseMenu"
 			/>
 			<N8nButton
-				type="primary"
-				size="small"
+				v-if="hasCases"
+				variant="outline"
+				size="xsmall"
+				data-test-id="tests-detail-create-case"
+				@click="wizardStore.openCreate()"
+			>
+				{{ locale.baseText('evaluations.tests.results.createCase') }}
+			</N8nButton>
+			<N8nButton
+				variant="solid"
+				size="xsmall"
 				:loading="isPersisting"
 				data-test-id="tests-detail-run"
 				@click="handleRun"
@@ -186,7 +273,7 @@ async function handleRun() {
 							type="textarea"
 							:rows="2"
 							size="small"
-							@update:model-value="wizardStore.setInputValue(name, $event)"
+							@update:model-value="onInputEdit(name, $event)"
 						/>
 					</div>
 				</div>
@@ -235,9 +322,7 @@ async function handleRun() {
 							:rows="3"
 							size="small"
 							:data-test-id="`tests-detail-expected-${expectedFieldFor(metric.key)!.name}`"
-							@update:model-value="
-								wizardStore.setExpectedValue(expectedFieldFor(metric.key)!.name, $event)
-							"
+							@update:model-value="onExpectedEdit(expectedFieldFor(metric.key)!.name, $event)"
 						/>
 					</div>
 
@@ -288,9 +373,10 @@ async function handleRun() {
 .header {
 	display: flex;
 	align-items: center;
-	gap: var(--spacing--xs);
-	padding: var(--spacing--sm) var(--spacing--md);
-	border-bottom: var(--border);
+	gap: var(--spacing--2xs);
+	height: 56px;
+	flex-shrink: 0;
+	padding: 0 var(--spacing--sm);
 }
 
 .breadcrumb {
@@ -312,10 +398,11 @@ async function handleRun() {
 	}
 }
 
-.caseTitle {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+.caseName {
+	min-width: 0;
+	font-size: var(--font-size--2xs);
+	font-weight: var(--font-weight--medium);
+	color: var(--text-color);
 }
 
 .body {

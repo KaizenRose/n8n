@@ -74,21 +74,21 @@ async function handleRunAll() {
 <template>
 	<div :class="$style.container" data-test-id="tests-results">
 		<header :class="$style.header">
-			<N8nText tag="h2" size="large" color="text-dark" bold :class="$style.title">
+			<N8nText tag="h2" size="small" color="text-dark" bold :class="$style.title">
 				{{ locale.baseText('setupPanel.tabs.evaluations') }}
 			</N8nText>
 			<div :class="$style.actions">
 				<N8nButton
-					type="secondary"
-					size="small"
+					variant="outline"
+					size="xsmall"
 					data-test-id="tests-results-create-case"
 					@click="wizardStore.openCreate()"
 				>
 					{{ locale.baseText('evaluations.tests.results.createCase') }}
 				</N8nButton>
 				<N8nButton
-					type="primary"
-					size="small"
+					variant="solid"
+					size="xsmall"
 					:loading="isRunningAll || isPersisting"
 					:disabled="!hasTestCases"
 					data-test-id="tests-results-run-all"
@@ -99,16 +99,18 @@ async function handleRunAll() {
 			</div>
 		</header>
 
-		<SuiteConfig />
+		<div :class="$style.body">
+			<SuiteConfig />
 
-		<div v-if="hasTestCases" :class="$style.cards">
-			<TestCaseResultCard v-for="(_, i) in datasetInputsByRow" :key="i" :index="i" />
-		</div>
+			<div v-if="hasTestCases" :class="$style.cards">
+				<TestCaseResultCard v-for="(_, i) in datasetInputsByRow" :key="i" :index="i" />
+			</div>
 
-		<div v-else :class="$style.empty">
-			<N8nText size="small" color="text-light">
-				{{ locale.baseText('evaluations.tests.results.empty') }}
-			</N8nText>
+			<div v-else :class="$style.empty">
+				<N8nText size="small" color="text-light">
+					{{ locale.baseText('evaluations.tests.results.empty') }}
+				</N8nText>
+			</div>
 		</div>
 	</div>
 </template>
@@ -117,16 +119,18 @@ async function handleRunAll() {
 .container {
 	display: flex;
 	flex-direction: column;
-	gap: var(--spacing--md);
-	padding: var(--spacing--md);
-	overflow-y: auto;
+	height: 100%;
+	overflow: hidden;
 }
 
 .header {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: var(--spacing--xs);
+	gap: var(--spacing--2xs);
+	height: 56px;
+	flex-shrink: 0;
+	padding: 0 var(--spacing--sm);
 }
 
 .title {
@@ -137,6 +141,15 @@ async function handleRunAll() {
 	display: flex;
 	align-items: center;
 	gap: var(--spacing--2xs);
+}
+
+.body {
+	flex: 1 1 auto;
+	overflow-y: auto;
+	padding: var(--spacing--md);
+	display: flex;
+	flex-direction: column;
+	gap: var(--spacing--md);
 }
 
 .cards {
