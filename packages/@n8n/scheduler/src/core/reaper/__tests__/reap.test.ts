@@ -5,9 +5,17 @@ import { reap, type ExpiredLeaseRow, type ReaperTaskStore } from '../reap';
 
 const expiredTask = (overrides: Partial<ExpiredLeaseRow> = {}): ExpiredLeaseRow => ({
 	id: '1',
+	jobId: 1,
+	taskType: 'test',
+	payload: {},
+	scheduledFor: new Date('2026-01-01T00:00:00.000Z'),
+	runAt: new Date('2026-01-01T00:00:00.000Z'),
+	status: 'running',
 	attempts: 0,
 	maxAttempts: 3,
 	leaseEpoch: 1,
+	// Post-dispatch by default (the common reaper case); pre-dispatch tests set it null.
+	startedAt: new Date('2026-01-01T00:00:00.000Z'),
 	...overrides,
 });
 
@@ -208,7 +216,7 @@ describe('reap', () => {
 			return await Promise.resolve(1);
 		});
 
-		const result = await reap(store, { batchSize: 100 }, {}, controller.signal);
+		const result = await reap(store, { batchSize: 100 }, {}, undefined, controller.signal);
 
 		expect(result).toEqual({ reclaimed: 1, deadLettered: 0 });
 		expect(store.reclaimExpired).toHaveBeenCalledTimes(1);
@@ -220,7 +228,7 @@ describe('reap', () => {
 		controller.abort();
 		store.findExpiredLeases.mockResolvedValue([expiredTask()]);
 
-		const result = await reap(store, { batchSize: 100 }, {}, controller.signal);
+		const result = await reap(store, { batchSize: 100 }, {}, undefined, controller.signal);
 
 		expect(result).toEqual({ reclaimed: 0, deadLettered: 0 });
 		expect(store.reclaimExpired).not.toHaveBeenCalled();

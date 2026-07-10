@@ -1,4 +1,5 @@
 import { backoff } from '../executor/backoff';
+import type { ClaimedTask } from '../types';
 
 /** Recorded on a task the reaper recovers, so the failure has a cause. */
 const LEASE_EXPIRED_MESSAGE = 'Lease expired before completion';
@@ -18,15 +19,22 @@ export interface ExpiredLeaseRef {
 }
 
 /**
- * One expired-lease row the sweep decides on: only the fields the loop reads. The
- * storage layer's full task row has these and more, so it fits without adapting.
+ * One expired-lease row the sweep decides on. It carries the full claimed-task
+ * shape so a pre-dispatch row can be salvaged (dispatched) before being given up
+ * on, plus `startedAt`: the effect-boundary marker. `null` means the owner died
+ * before dispatch, so the occurrence's effect never happened. The storage layer's
+ * full task row has these and more, so it fits without adapting.
  */
-export interface ExpiredLeaseRow {
-	id: string;
-	attempts: number;
-	maxAttempts: number;
-	leaseEpoch: number;
+export interface ExpiredLeaseRow extends ClaimedTask {
+	startedAt: Date | null;
 }
+
+/**
+ * Salvage a pre-dispatch occurrence the reaper is about to give up on: run its
+ * handler once so the effect still happens, rather than losing it. Wired by the
+ * host to the same handler registry the executor dispatches through.
+ */
+export type SalvageDispatch = (task: ClaimedTask) => Promise<void>;
 
 /**
  * The store operations a sweep needs, defined here as the reaper's own surface so
@@ -55,6 +63,8 @@ export interface ReaperHooks {
 	onRowError?: (taskId: string, error: unknown) => void;
 	/** Notified when a task is failed terminally: the lease of its last attempt expired. */
 	onDeadLetter?: (task: { taskId: string; attempts: number; maxAttempts: number }) => void;
+	/** Notified when the last-chance salvage dispatch of a pre-dispatch occurrence threw. */
+	onSalvageError?: (taskId: string, error: unknown) => void;
 }
 
 /**
@@ -86,6 +96,7 @@ export async function reap(
 	store: ReaperTaskStore,
 	options: ReaperOptions = DEFAULT_REAPER_OPTIONS,
 	hooks: ReaperHooks = {},
+	dispatch?: SalvageDispatch,
 	signal?: AbortSignal,
 ): Promise<ReapResult> {
 	const expired = await store.findExpiredLeases(options.batchSize);
@@ -112,6 +123,21 @@ export async function reap(
 				// Only an update that actually won the row is a dead-letter; a lost
 				// race means another actor decided the row and there is nothing to report.
 				if (affected > 0) {
+					// This is the last attempt and it is being given up on. If the owner
+					// died before dispatch (`startedAt` null), the occurrence's effect never
+					// happened, so salvage it with one final dispatch rather than lose it.
+					// Gated on winning the row above, so concurrent reapers never double-fire.
+					if (task.startedAt === null && dispatch !== undefined) {
+						try {
+							await dispatch(task);
+						} catch (error) {
+							try {
+								hooks.onSalvageError?.(task.id, error);
+							} catch {
+								// A host-supplied reporter must not break the sweep it observes.
+							}
+						}
+					}
 					try {
 						hooks.onDeadLetter?.({
 							taskId: task.id,
