@@ -229,6 +229,20 @@ describe('ScheduledTaskRepository executor methods', () => {
 			expect((await reload(id)).startedAt).not.toBeNull();
 		});
 
+		it('markStarted is a no-op once the occurrence was already dispatched (startedAt set)', async () => {
+			const { id, epoch } = await claimOne();
+
+			// First dispatch stamps startedAt.
+			expect(await taskRepository.markStarted({ host: HOST_A, id, claimedEpoch: epoch })).toBe(1);
+			const firstStart = (await reload(id)).startedAt;
+			expect(firstStart).not.toBeNull();
+
+			// A second dispatch attempt is fenced by the startedAt guard: the effect must
+			// not happen twice, so even the same owner at the same epoch is refused.
+			expect(await taskRepository.markStarted({ host: HOST_A, id, claimedEpoch: epoch })).toBe(0);
+			expect((await reload(id)).startedAt).toEqual(firstStart);
+		});
+
 		it('completeTask marks succeeded for the owner only', async () => {
 			const { id, epoch } = await claimOne();
 
@@ -533,6 +547,22 @@ describe('ScheduledTaskRepository executor methods', () => {
 				expect(row.leaseExpiresAt).toBeNull();
 				expect(row.errorMessage).toBe('lease expired');
 				expect(row.runAt.getTime()).toBeGreaterThan(Date.now());
+			});
+
+			it('preserves startedAt (the effect-boundary marker) so a redelivered dispatched occurrence stays fenced', async () => {
+				const task = await createExpiredRunning({ leaseEpoch: 2, startedAt: past() });
+
+				expect(
+					await taskRepository.reclaimExpired(
+						{ id: task.id, claimedEpoch: 2 },
+						30_000,
+						'lease expired',
+					),
+				).toBe(1);
+
+				// startedAt survives the reclaim, so the next claim's markStarted is a no-op
+				// and the occurrence is not dispatched twice.
+				expect((await reload(task.id)).startedAt).not.toBeNull();
 			});
 
 			it('is a no-op at a stale epoch (a concurrent reaper already reclaimed it)', async () => {

@@ -1,6 +1,6 @@
 import { DatabaseConfig } from '@n8n/config';
 import { Service } from '@n8n/di';
-import { DataSource, type EntityManager, In, Repository } from '@n8n/typeorm';
+import { DataSource, type EntityManager, In, IsNull, Repository } from '@n8n/typeorm';
 import type { QueryDeepPartialEntity } from '@n8n/typeorm/query-builder/QueryPartialEntity';
 import { UnexpectedError } from 'n8n-workflow';
 
@@ -276,11 +276,28 @@ export class ScheduledTaskRepository extends Repository<ScheduledTask> {
 	 * this `claim` still owns (`running`, same `host` and `leaseEpoch`). Doubles as the
 	 * pre-dispatch existence check: 0 rows means the row was deleted or reclaimed, so
 	 * don't dispatch. Returns rows affected (0 = benign, 1 = proceed).
+	 *
+	 * Also guarded on `startedAt IS NULL`, the effect-boundary fence: once an occurrence
+	 * is dispatched its `startedAt` is set and preserved across a reaper reclaim (see
+	 * {@link reclaimExpired}), so a second instance that later claims the reclaimed row
+	 * gets 0 here and does not dispatch it again. This stops two instances running one
+	 * occurrence's handler concurrently when a slow owner's lease was reclaimed while its
+	 * handler was still in flight.
 	 */
 	async markStarted(claim: HostedClaimedRef): Promise<number> {
-		return await this.runGuardedUpdate(claim, {
-			startedAt: () => dbNowLiteral(this.isPostgres),
-		});
+		// Object criteria (not a raw where string) so TypeORM quotes the camelCase
+		// `claimedBy`/`leaseEpoch`/`startedAt` columns correctly on Postgres.
+		const result = await this.update(
+			{
+				id: claim.id,
+				status: ScheduledTaskStatus.Running,
+				claimedBy: claim.host,
+				leaseEpoch: claim.claimedEpoch,
+				startedAt: IsNull(),
+			},
+			{ startedAt: () => dbNowLiteral(this.isPostgres) },
+		);
+		return result.affected ?? 0;
 	}
 
 	/** Success: `running` -> `succeeded`. Guarded by the `claim`; 0 rows affected is a benign no-op. */
@@ -431,9 +448,11 @@ export class ScheduledTaskRepository extends Repository<ScheduledTask> {
 			claimedBy: null,
 			leaseExpiresAt: null,
 			errorMessage,
-			// The next attempt sets its own start; clear this one's so a pending row
-			// doesn't carry a stale `startedAt`.
-			startedAt: null,
+			// `startedAt` is deliberately preserved (not cleared). It is the effect-boundary
+			// marker: if this row was already dispatched, keeping it set makes the next
+			// claim's `markStarted` a no-op, so the occurrence is not dispatched a second
+			// time while a slow original owner may still be running its handler. A row that
+			// died before dispatch keeps `startedAt` null, so its next attempt still fires.
 		});
 	}
 
