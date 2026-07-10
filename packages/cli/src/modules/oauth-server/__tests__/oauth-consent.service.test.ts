@@ -179,7 +179,7 @@ describe('OAuthConsentService', () => {
 				getScopeTools: () => scopeTools,
 			} as unknown as ProtectedResource);
 
-			const result = await service.getConsentDetails(sessionToken, 'user-1');
+			const result = await service.getConsentDetails(sessionToken, mock<User>({ id: 'user-1' }));
 
 			expect(result).toMatchObject({ ok: true, scopeTools });
 		});
