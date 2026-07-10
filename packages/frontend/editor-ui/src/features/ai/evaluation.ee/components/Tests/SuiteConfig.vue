@@ -63,6 +63,15 @@ function removeMetric(key: CannedMetricKey) {
 	if (selectedMetricKeys.value.includes(key)) wizardStore.toggleMetric(key);
 }
 
+// Picking a node here always means "this is the node under test": force
+// single-node mode so the selection is used as the end node. Otherwise a config
+// hydrated into slice mode (e.g. after the previous target node was replaced)
+// would ignore `aiNodeName` and keep re-saving the old, stale node.
+function onSelectNode(name: string) {
+	wizardStore.setAiNodeName(name);
+	wizardStore.exitSliceMode();
+}
+
 // Persist suite-config edits (node + metrics) with a debounced, silent save.
 const persist = useDebounceFn(
 	() => void saveConfig({ silent: true }),
@@ -86,12 +95,13 @@ watch(
 				{{ locale.baseText('evaluations.tests.detail.when') }}
 			</N8nText>
 			<N8nSelect
-				v-model="aiNodeName"
+				:model-value="aiNodeName"
 				size="small"
 				filterable
 				:placeholder="locale.baseText('evaluations.tests.chooseAiNode.placeholder')"
 				:class="$style.nodeSelect"
 				data-test-id="tests-suite-config-ai-node-select"
+				@update:model-value="onSelectNode"
 			>
 				<N8nOption
 					v-for="node in aiRootNodes"
