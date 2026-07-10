@@ -23,6 +23,7 @@ import { ImportOrchestrator, type ImportOrchestrationResult } from './import-orc
 import {
 	assertPackageImportApiKeyScopes,
 	buildImportResult,
+	toImportedWorkflowSummaries,
 	toPackageSummary,
 } from './import-result';
 import { N8nPackageParser } from './n8n-package-parser';
@@ -76,12 +77,17 @@ export class WorkflowPackageImporter {
 			options: request,
 		});
 
-		this.emitImportedEvent(request, context, manifest, imported, credentialRequest);
+		emitPackageImportedEvent(this.eventService, {
+			request,
+			context,
+			manifest,
+			imported,
+			credentialRequest,
+		});
 
 		return buildImportResult({
 			package: toPackageSummary(manifest),
-			projectId: context.projectId,
-			workflows: imported.workflowOutcomes,
+			workflows: toImportedWorkflowSummaries(imported.workflowOutcomes, context.projectId),
 			folders: imported.folderSummaries,
 			projects: [],
 			bindings: imported.bindings,
@@ -98,56 +104,6 @@ export class WorkflowPackageImporter {
 				'Your license does not allow folders. Importing a package with folders requires a license that supports folders.',
 			);
 		}
-	}
-
-	private emitImportedEvent(
-		request: ImportPackageRequest,
-		context: ImportContext,
-		manifest: PackageManifest,
-		imported: ImportOrchestrationResult,
-		credentialRequest: CredentialBindingRequest,
-	): void {
-		const { workflowOutcomes, credentialResult } = imported;
-		const importedWorkflows = workflowOutcomes.filter(({ status }) => status !== 'skipped');
-		const countByStatus = (status: WorkflowImportOutcome['status']) =>
-			workflowOutcomes.filter((outcome) => outcome.status === status).length;
-
-		this.eventService.emit('n8n-package-imported', {
-			user: context.user,
-			projectId: context.projectId,
-			folderId: context.folderId,
-			workflowIds: importedWorkflows.map(({ workflow }) => workflow.id),
-			options: {
-				workflowConflictPolicy: request.workflowConflictPolicy,
-				workflowIdPolicy: request.workflowIdPolicy,
-				credentialMatchingMode: request.credentialMatchingMode,
-				credentialMissingMode: request.credentialMissingMode,
-				workflowPublishingPolicy: request.workflowPublishingPolicy,
-			},
-			packageSourceId: manifest.sourceId,
-			packageVersion: manifest.packageFormatVersion,
-			credentialIds: {
-				matched: credentialResult.matched.map(
-					(sourceId) => credentialResult.bindings.get(sourceId)!,
-				),
-				created: credentialResult.stubbed.map(
-					(sourceId) => credentialResult.bindings.get(sourceId)!,
-				),
-				updated: [],
-			},
-			counts: {
-				workflows: {
-					created: countByStatus('created'),
-					updated: countByStatus('updated'),
-					skipped: countByStatus('skipped'),
-				},
-				credentials: {
-					matched: credentialResult.matched.length,
-					created: credentialResult.stubbed.length,
-					requirements: credentialRequest.requirements?.length ?? 0,
-				},
-			},
-		});
 	}
 
 	private async findImportLocation(
@@ -206,7 +162,7 @@ export class WorkflowPackageImporter {
 }
 
 /** Keeps only the credential requirements used by the imported workflows, trimming `usedByWorkflows` to match. */
-function identifyRequirements(
+export function identifyRequirements(
 	requirements: PackageCredentialRequirement[] | undefined,
 	workflows: PreparedWorkflow[],
 ): PackageCredentialRequirement[] | undefined {
@@ -219,4 +175,58 @@ function identifyRequirements(
 			usedByWorkflows: requirement.usedByWorkflows.filter((id) => importedIds.has(id)),
 		}))
 		.filter((requirement) => requirement.usedByWorkflows.length > 0);
+}
+
+/**
+ * Emits the `n8n-package-imported` telemetry event for one imported scope. Shared by the workflow- and
+ * project-package importers (a project package emits once per project, keyed to that project's scope).
+ */
+export function emitPackageImportedEvent(
+	eventService: EventService,
+	params: {
+		request: ImportPackageRequest;
+		context: ImportContext;
+		manifest: PackageManifest;
+		imported: ImportOrchestrationResult;
+		credentialRequest: CredentialBindingRequest;
+	},
+): void {
+	const { request, context, manifest, imported, credentialRequest } = params;
+	const { workflowOutcomes, credentialResult } = imported;
+	const importedWorkflows = workflowOutcomes.filter(({ status }) => status !== 'skipped');
+	const countByStatus = (status: WorkflowImportOutcome['status']) =>
+		workflowOutcomes.filter((outcome) => outcome.status === status).length;
+
+	eventService.emit('n8n-package-imported', {
+		user: context.user,
+		projectId: context.projectId,
+		folderId: context.folderId,
+		workflowIds: importedWorkflows.map(({ workflow }) => workflow.id),
+		options: {
+			workflowConflictPolicy: request.workflowConflictPolicy,
+			workflowIdPolicy: request.workflowIdPolicy,
+			credentialMatchingMode: request.credentialMatchingMode,
+			credentialMissingMode: request.credentialMissingMode,
+			workflowPublishingPolicy: request.workflowPublishingPolicy,
+		},
+		packageSourceId: manifest.sourceId,
+		packageVersion: manifest.packageFormatVersion,
+		credentialIds: {
+			matched: credentialResult.matched.map((sourceId) => credentialResult.bindings.get(sourceId)!),
+			created: credentialResult.stubbed.map((sourceId) => credentialResult.bindings.get(sourceId)!),
+			updated: [],
+		},
+		counts: {
+			workflows: {
+				created: countByStatus('created'),
+				updated: countByStatus('updated'),
+				skipped: countByStatus('skipped'),
+			},
+			credentials: {
+				matched: credentialResult.matched.length,
+				created: credentialResult.stubbed.length,
+				requirements: credentialRequest.requirements?.length ?? 0,
+			},
+		},
+	});
 }
