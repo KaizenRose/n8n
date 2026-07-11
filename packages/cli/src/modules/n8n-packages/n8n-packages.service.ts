@@ -1,3 +1,4 @@
+import type { WorkflowEntity } from '@n8n/db';
 import { Service } from '@n8n/di';
 import { InstanceSettings } from 'n8n-core';
 import type { Readable } from 'node:stream';
@@ -9,8 +10,10 @@ import { N8nPackageParser } from './engine/n8n-package-parser';
 import { WorkflowPackageImporter } from './engine/workflow-package-importer';
 import { CredentialExporter } from './entities/credential/credential.exporter';
 import { FolderExporter } from './entities/folder/folder.exporter';
+import { PackageExportBlockedError } from './entities/package-export.errors';
 import { ProjectExporter } from './entities/project/project.exporter';
 import { mergeRequirements } from './entities/requirements.types';
+import { extractSubWorkflowRequirements } from './entities/workflow/sub-workflow-requirements';
 import { WorkflowExporter } from './entities/workflow/workflow.exporter';
 import { TarPackageReader } from './io/tar/tar-package-reader';
 import { TarPackageWriter } from './io/tar/tar-package-writer';
@@ -81,14 +84,6 @@ export class N8nPackagesService {
 			projectExportResult?.requirements,
 		);
 
-		const credentialExportResult = await this.credentialExporter.export({
-			user: request.user,
-			requirements: requirements.credentials,
-			writer,
-			// Routes project-owned credentials into their project namespace; others stay top-level.
-			projectTargetsById: projectExportResult?.projectTargetsById,
-		});
-
 		const allFolders = [
 			...(folderExportResult?.entries ?? []),
 			...(projectExportResult?.folderEntries ?? []),
@@ -99,6 +94,25 @@ export class N8nPackagesService {
 			...(folderExportResult?.workflowEntries ?? []),
 			...(projectExportResult?.workflowEntries ?? []),
 		];
+
+		const workflowEntitiesInPackage = [
+			...(workflowExportResult?.workflowEntities ?? []),
+			...(folderExportResult?.workflowEntities ?? []),
+			...(projectExportResult?.workflowEntities ?? []),
+		];
+
+		this.assertStaticSubWorkflowsIncluded(
+			workflowEntitiesInPackage,
+			new Set(allWorkflowsInPackage.map(({ id }) => id)),
+		);
+
+		const credentialExportResult = await this.credentialExporter.export({
+			user: request.user,
+			requirements: requirements.credentials,
+			writer,
+			// Routes project-owned credentials into their project namespace; others stay top-level.
+			projectTargetsById: projectExportResult?.projectTargetsById,
+		});
 
 		const manifest = packageManifestSchema.parse({
 			packageFormatVersion: FORMAT_VERSION,
@@ -150,5 +164,35 @@ export class N8nPackagesService {
 	filterWorkflowsAlreadyInFolders(workflowsInFolders: ManifestEntry[] = [], workflowIds: string[]) {
 		const folderWorkflowIds = new Set(workflowsInFolders.map((entry) => entry.id) ?? []);
 		return workflowIds.filter((id) => !folderWorkflowIds.has(id));
+	}
+
+	private assertStaticSubWorkflowsIncluded(
+		workflows: WorkflowEntity[],
+		exportedWorkflowIds: Set<string>,
+	) {
+		const missingSubWorkflowIds = new Set<string>();
+
+		for (const workflow of workflows) {
+			for (const reference of extractSubWorkflowRequirements(workflow)) {
+				if (!exportedWorkflowIds.has(reference.sourceWorkflowId)) {
+					missingSubWorkflowIds.add(reference.sourceWorkflowId);
+				}
+			}
+		}
+
+		if (missingSubWorkflowIds.size === 0) return;
+
+		const displayedWorkflowIds = [...missingSubWorkflowIds].slice(0, 20);
+		const omittedCount = missingSubWorkflowIds.size - displayedWorkflowIds.length;
+		const dependencyLabel = missingSubWorkflowIds.size === 1 ? 'dependency' : 'dependencies';
+
+		throw new PackageExportBlockedError(
+			`${missingSubWorkflowIds.size} sub-workflow ${dependencyLabel} not included in the package. Export aborted.`,
+			{
+				description: `Sub-workflow IDs not included in the package: ${displayedWorkflowIds.join(', ')}${
+					omittedCount > 0 ? `, and ${omittedCount} more` : ''
+				}`,
+			},
+		);
 	}
 }

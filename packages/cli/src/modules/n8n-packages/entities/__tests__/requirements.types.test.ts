@@ -11,7 +11,7 @@ function cred(credentialId: string, workflowId: string): WorkflowCredentialRequi
 }
 
 describe('mergeRequirements', () => {
-	it('concatenates each requirement type across parts, preserving order', () => {
+	it('concatenates credential requirements across parts, preserving order', () => {
 		const merged = mergeRequirements(
 			{ credentials: [cred('c1', 'w1')] },
 			{ credentials: [cred('c2', 'w2'), cred('c3', 'w3')] },
