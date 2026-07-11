@@ -315,7 +315,7 @@ describe('getFileSystemHelperFunctions', () => {
 			(fsStat as Mock).mockResolvedValueOnce(mockFileStats);
 			await expect(
 				helperFunctions.createReadStream(await helperFunctions.resolvePath('/blocked/path')),
-			).rejects.toThrow('Access to the file is not allowed');
+			).rejects.toThrow('Access to the file is not allowed. Allowed paths: /allowed/path');
 		});
 
 		it('should not reveal if file exists if it is within restricted path', async () => {
@@ -324,7 +324,19 @@ describe('getFileSystemHelperFunctions', () => {
 
 			await expect(
 				helperFunctions.createReadStream(await helperFunctions.resolvePath('/blocked/path')),
-			).rejects.toThrow('Access to the file is not allowed');
+			).rejects.toThrow('Access to the file is not allowed. Allowed paths: /allowed/path');
+		});
+
+		it('should omit allowed paths from blocked access errors when none are configured', async () => {
+			process.env[BLOCK_FILE_ACCESS_TO_N8N_FILES] = 'true';
+			const blockedPath = await helperFunctions.resolvePath(
+				join(instanceSettings.n8nFolder, 'config'),
+			);
+			(fsStat as Mock).mockResolvedValueOnce(mockFileStats);
+
+			await expect(helperFunctions.createReadStream(blockedPath)).rejects.toThrow(
+				'Access to the file is not allowed.',
+			);
 		});
 
 		it('should create a read stream if file access is permitted', async () => {
@@ -394,7 +406,20 @@ describe('getFileSystemHelperFunctions', () => {
 					'content',
 					constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC,
 				),
-			).rejects.toThrow('not writable');
+			).rejects.toThrow('Access to the file is not allowed.');
+		});
+
+		it('should include allowed paths when writing outside configured allowed paths', async () => {
+			securityConfig.restrictFileAccessTo = '/allowed/path';
+			(fsStat as Mock).mockResolvedValueOnce(mockFileStats);
+
+			await expect(
+				helperFunctions.writeContentToFile(
+					await helperFunctions.resolvePath('/blocked/path'),
+					'content',
+					constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC,
+				),
+			).rejects.toThrow('Access to the file is not allowed. Allowed paths: /allowed/path');
 		});
 
 		it('should reject symlinks with ELOOP error', async () => {
