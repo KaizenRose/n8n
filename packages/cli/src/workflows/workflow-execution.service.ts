@@ -611,7 +611,8 @@ function isFullExecutionFromKnownTrigger(
 /**
  * Type guard to check if payload is a FullManualExecutionFromUnknownTriggerPayload.
  *
- * An unknown trigger payload has neither `triggerToStartFrom` nor `runData`.
+ * An unknown trigger payload has a `destinationNode` to work back from,
+ * but neither `triggerToStartFrom` nor `runData`.
  * The trigger will need to be determined.
  */
 function isFullExecutionFromUnknownTrigger(
@@ -620,7 +621,10 @@ function isFullExecutionFromUnknownTrigger(
 	if ('triggerToStartFrom' in payload) {
 		return false;
 	}
-	return !('runData' in payload);
+	if ('runData' in payload) {
+		return false;
+	}
+	return payload.destinationNode !== undefined;
 }
 
 function triggerHasNoPinnedData(
