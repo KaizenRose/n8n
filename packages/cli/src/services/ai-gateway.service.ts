@@ -1,4 +1,4 @@
-import type { AiGatewayConfigDto, AiGatewayUsageResponse } from '@n8n/api-types';
+import { AiGatewayConfigDto, type AiGatewayUsageResponse } from '@n8n/api-types';
 import { LicenseState } from '@n8n/backend-common';
 import { OutboundHttp } from '@n8n/backend-network';
 import { GlobalConfig } from '@n8n/config';
@@ -24,6 +24,10 @@ interface GatewayWalletResponse {
 	budget: number;
 	balance: number;
 }
+
+export type AiGatewayAvailability =
+	| { available: true; config: AiGatewayConfigDto }
+	| { available: false };
 
 @Service()
 export class AiGatewayService {
@@ -286,29 +290,41 @@ export class AiGatewayService {
 		);
 	}
 
+	/**
+	 * Returns `{ available: true, config }` when the AI Gateway is both licensed
+	 * AND its config fetches successfully; `{ available: false }` otherwise.
+	 * Never propagates gateway or config errors.
+	 */
+	async isAvailable(): Promise<AiGatewayAvailability> {
+		if (!this.licenseState.isAiGatewayLicensed()) return { available: false };
+		try {
+			const config = await this.getGatewayConfig();
+			return { available: true, config };
+		} catch {
+			return { available: false };
+		}
+	}
+
 	async getGatewayConfig(): Promise<AiGatewayConfigDto> {
 		if (!this.isConfigStale()) return this.gatewayConfig!;
 
 		const baseUrl = this.requireBaseUrl();
 
-		const data = await this.gatewayRequest<AiGatewayConfigDto>(
+		const data = await this.gatewayRequest<unknown>(
 			{
 				method: 'GET',
 				url: `${baseUrl}/v1/gateway/config`,
 			},
 			'Failed to fetch AI Gateway config',
 		);
-		if (
-			!Array.isArray(data.nodes) ||
-			!Array.isArray(data.credentialTypes) ||
-			typeof data.providerConfig !== 'object'
-		) {
+		const parsed = AiGatewayConfigDto.safeParse(data);
+		if (!parsed.success) {
 			throw new UserError('AI Gateway returned an invalid config response.');
 		}
 
-		this.gatewayConfig = data;
+		this.gatewayConfig = parsed.data;
 		this.configFetchedAt = Date.now();
-		return data;
+		return parsed.data;
 	}
 
 	/**
