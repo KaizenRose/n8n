@@ -148,6 +148,17 @@ export class WorkflowDependencyQueryService {
 		);
 	}
 
+	/**
+	 * Of the given workflows (filtered to those the user can access), return the
+	 * ids that are referenced as a sub-workflow by another workflow.
+	 */
+	async getSubWorkflowIds(workflowIds: string[], user: User): Promise<string[]> {
+		const accessibleIds = await this.filterByAccess(workflowIds, 'workflow', user);
+		if (accessibleIds.length === 0) return [];
+
+		return await this.dependencyRepository.findReferencedSubWorkflowIds(accessibleIds);
+	}
+
 	private async loadDepsForResources(
 		resourceIds: string[],
 		resourceType: DependencyResourceType,

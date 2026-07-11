@@ -1,6 +1,6 @@
 import { DatabaseConfig } from '@n8n/config';
 import { Service } from '@n8n/di';
-import { DataSource, EntityManager, IsNull, LessThan, Repository, Not } from '@n8n/typeorm';
+import { DataSource, EntityManager, In, IsNull, LessThan, Repository, Not } from '@n8n/typeorm';
 
 import { WorkflowDependency } from '../entities';
 
@@ -153,6 +153,24 @@ export class WorkflowDependencyRepository extends Repository<WorkflowDependency>
 			workflowId,
 		]);
 		return await tx.existsBy(WorkflowDependency, whereConditions);
+	}
+
+	/**
+	 * Of the given workflows, return the ids that are referenced as a sub-workflow
+	 * (a `workflowCall` dependency target) by any workflow.
+	 */
+	async findReferencedSubWorkflowIds(workflowIds: string[]): Promise<string[]> {
+		if (workflowIds.length === 0) return [];
+
+		const rows = await this.find({
+			where: {
+				dependencyType: 'workflowCall',
+				dependencyKey: In(workflowIds),
+			},
+			select: ['dependencyKey'],
+		});
+
+		return [...new Set(rows.map((row) => row.dependencyKey))];
 	}
 
 	private getTableName(name: string): string {
