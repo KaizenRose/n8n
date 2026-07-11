@@ -305,6 +305,7 @@ export async function createStubServices(
 		credentialService,
 		nodeService,
 		dataTableService,
+		workflowTemplateService: { getTemplate: async () => ({ available: false as const }) },
 		// Mirror production gating: the CLI only injects agentBuilderService when
 		// the agents module is active. Providing the stub here makes the
 		// `agent_builder` router register in agents-on eval runs, so leak checks
